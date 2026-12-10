@@ -10,6 +10,7 @@ import {
 import { coveredDates, coveredWithout, type FlightOptions } from "./home";
 import { holidayOn, PLANNING_HOLIDAY_IDS, HOLIDAYS_2027 } from "./holidays";
 import { segment, segmentForBetween } from "./segments";
+import { priorityPlain } from "./priorityLabel";
 import type { Target } from "./types";
 
 export interface RankedCode {
@@ -124,7 +125,7 @@ function betweenReason(
   const lead = "Between-shift code: one off day between two shifts, so it does not make a home block on its own.";
   if (inside.length) {
     const numbers = [...new Set(inside.map((item) => item.segment!.number))].sort((a, b) => a - b);
-    const labels = targetHits.map((iso) => `${friendlyShort(iso)} (${priorityName(targetByDate.get(iso)!)})`);
+    const labels = targetHits.map((iso) => `${friendlyShort(iso)} ${priorityName(targetByDate.get(iso)!)}`);
     const joined = labels.length < 2 ? labels[0] ?? "" : `${labels.slice(0, -1).join(", ")} and ${labels[labels.length - 1]}`;
     const targetNote = labels.length
       ? ` ${joined} ${labels.length === 1 ? "falls" : "fall"} on this code and ${labels.length === 1 ? "is" : "are"} exempt if that pick is awarded.`
@@ -179,9 +180,9 @@ function breakDamage(args: DamageInput): { penalty: number; reason: string } {
   if (penalty === 0 && middle) penalty = 8;
 
   const bits: string[] = [];
-  if (holiday) bits.push(`Includes ${holiday.name} (${friendlyShort(holiday.date)}), which you want to keep off.`);
+  if (holiday) bits.push(`Includes ${holiday.name} (${friendlyShort(holiday.date)}), a day worth keeping off.`);
   if (direct) bits.push(`Lands on ${friendlyShort(direct.date)} (${direct.label}) outside a vacation exemption.`);
-  if (collateral) bits.push(`Working ${friendlyShort(collateral.date)} splits an off block and drops ${friendlyShort(collateral.lost)} (${collateral.priority}).`);
+  if (collateral) bits.push(`Working ${friendlyShort(collateral.date)} splits an off block and drops ${friendlyShort(collateral.lost)} ${collateral.priority}.`);
   if (!bits.length && middle) {
     bits.push("Middle of a 4-day break. Working it cuts the break into pieces shorter than 3 days, so the home block disappears.");
   }
@@ -192,13 +193,13 @@ function breakDamage(args: DamageInput): { penalty: number; reason: string } {
     );
   }
   if (holiday && (holiday.severity >= 90 || direct?.weight === 100)) {
-    bits.push("Ranked toward the bottom so it is the code you least want assigned.");
+    bits.push("Ranked toward the bottom so it is the code you would least like assigned.");
   }
   return { penalty, reason: bits.join(" ") };
 }
 
-function priorityName(target: Target): "Need" | "Want" {
-  return target.priority === "need" ? "Need" : "Want";
+function priorityName(target: Target): "[Need]" | "[Want]" {
+  return priorityPlain(target.priority);
 }
 
 function collateralLoss(args: DamageInput, iso: string): Target | null {
