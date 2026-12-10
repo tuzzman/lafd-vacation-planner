@@ -2,8 +2,8 @@ import type { Platoon } from "./cycle";
 import type { FlightOptions } from "./home";
 
 export type Travel = "local" | "commuter";
-export type TargetKind = "must" | "nice";
-export type TargetTag = "home" | "away" | "other";
+/** Need: must have the day off. Want: nice to have off. */
+export type Priority = "need" | "want";
 
 export interface Profile {
   platoon: Platoon;
@@ -19,17 +19,14 @@ export interface Profile {
 
 export interface Target {
   date: string;
-  kind: TargetKind;
-  /** Relative importance. Must-haves are also treated as hard requirements. */
-  weight: number;
+  priority: Priority;
   label: string;
-  tag: TargetTag;
 }
 
 export interface Rules {
-  /** Single shifts should extend a 4-day break. A must-have on the middle shift takes the segment. */
+  /** Single shifts should extend a 4-day break. A Need on the middle shift takes the segment. */
   preferShiftTiedToBreak: boolean;
-  /** A must-have on a between-shift off day takes that whole segment. */
+  /** A Need on a between-shift off day takes that whole segment. */
   betweenShiftTakesSegment: boolean;
   /** Offer worked holidays as low-weight targets, and protect holiday off-codes in the AH list. */
   considerHolidays: boolean;
@@ -82,8 +79,6 @@ export function defaultState(): AppState {
   };
 }
 
-export const HOME_WEIGHT = 10;
-export const AWAY_WEIGHT = 4;
-export const NICE_WEIGHT = 5;
-export const MUST_WEIGHT = 100;
-export const HOLIDAY_WEIGHT = 1;
+export function isPriority(value: string): value is Priority {
+  return value === "need" || value === "want";
+}

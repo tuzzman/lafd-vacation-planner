@@ -74,7 +74,8 @@ p { line-height: 1.45; }
 .field { display: flex; flex-direction: column; gap: 0.35rem; margin-bottom: 0.9rem; }
 .field span, .legend { font-weight: 700; font-size: 0.92rem; }
 .row { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
-.grow { flex: 1; }
+.grow { flex: 1; min-width: 0; }
+.chips input { margin-top: 0.35rem; }
 
 .segmented, .mode { display: flex; gap: 0.35rem; }
 .segmented button, .mode button, .choice, .nav button, .text-btn, .primary, .ghost {
@@ -146,10 +147,10 @@ textarea { min-height: 7rem; resize: vertical; }
   display: flex; justify-content: space-between; gap: 0.6rem; align-items: center;
   background: white; border: 1px solid var(--line); border-radius: 12px; padding: 0.55rem 0.7rem;
 }
+.chips li { flex-direction: column; align-items: stretch; justify-content: flex-start; }
 .tag { font-size: 0.72rem; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
 .tag.must { color: var(--must); }
-.tag.home { color: var(--c); }
-.tag.away { color: var(--b); }
+.tag.want { color: var(--b); }
 
 .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.5rem; margin-bottom: 0.8rem; }
 .stat { background: #faf7f2; border-radius: 14px; padding: 0.7rem; text-align: center; }

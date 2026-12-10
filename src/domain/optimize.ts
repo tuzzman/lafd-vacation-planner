@@ -3,7 +3,7 @@ import { breakIndex, isBetweenShift, isWorkday, shiftRole, type Platoon, type Sh
 import { coveredDates, type FlightOptions } from "./home";
 import { workedPlanningHolidays } from "./holidays";
 import { segment, segmentForBetween, segmentForShift, SEGMENT_DAY_COST, SHIFT_DAY_COST, type VacationSegment } from "./segments";
-import { HOLIDAY_WEIGHT, type Rules, type Target } from "./types";
+import type { Priority, Rules, Target } from "./types";
 
 export const MAX_ROUNDS = 6;
 
@@ -38,9 +38,7 @@ export interface PlanPick {
 export interface CoverageRow {
   date: string;
   label: string;
-  kind: Target["kind"];
-  tag: Target["tag"];
-  weight: number;
+  priority: Priority;
   covered: boolean;
   natural: boolean;
 }
@@ -52,10 +50,18 @@ export interface PlanResult {
   daysUsed: number;
   budget: number;
   coverage: CoverageRow[];
-  homeGames: { covered: number; total: number };
-  awayGames: { covered: number; total: number };
-  allTargets: { covered: number; total: number };
+  needs: { covered: number; total: number };
+  wants: { covered: number; total: number };
+  uncovered: CoverageRow[];
   notes: string[];
+}
+
+type Tier = Priority | "holiday";
+
+interface PlanTarget {
+  date: string;
+  label: string;
+  tier: Tier;
 }
 
 interface Option {
@@ -78,7 +84,7 @@ export function buildPlan(input: PlanInput): PlanResult {
 
   const forced: Option[] = [];
   const forcedIds = new Set<string>();
-  for (const target of targets.filter((item) => item.kind === "must")) {
+  for (const target of targets.filter((item) => item.tier === "need")) {
     if (natural.has(target.date)) continue;
     const option = forcedOption(input, target);
     if (option && !forcedIds.has(option.id)) {
@@ -92,21 +98,20 @@ export function buildPlan(input: PlanInput): PlanResult {
   if (forcedDays > input.budget || forced.length > MAX_ROUNDS) {
     forcedFit = packForced(forced, targets, input.budget);
     forcedDays = sumCost(forcedFit);
-    notes.push("The must-have segments do not all fit in the day budget and the six NSS rounds. The highest-weight ones that fit were kept.");
+    notes.push("The Need segments do not all fit in the day budget and the six NSS rounds. The ones that cover the most Needs were kept.");
   }
 
   const baseShifts = forcedFit.flatMap((option) => option.shifts);
   const baseCovered = coveredDates(input.platoon, baseShifts, commuter, flights);
-  const uncovered = targets.filter((target) => !baseCovered.has(target.date));
+  const openTargets = targets.filter((target) => !baseCovered.has(target.date));
 
-  const candidates = candidatesFor(input, uncovered, new Set(forcedFit.map((option) => option.id)));
+  const candidates = candidatesFor(input, openTargets, new Set(forcedFit.map((option) => option.id)));
   const chosen = search(input, candidates, baseShifts, input.budget - forcedDays, MAX_ROUNDS - forcedFit.length, targets, commuter, flights);
 
   const primaryOptions = [...forcedFit, ...chosen];
   const primaryShifts = primaryOptions.flatMap((option) => option.shifts);
   const primaryCovered = coveredDates(input.platoon, primaryShifts, commuter, flights);
-  // Soft holiday extras fill leftover budget inside the search. They are not backups.
-  const stillOpen = targets.filter((target) => !primaryCovered.has(target.date) && target.weight > HOLIDAY_WEIGHT);
+  const stillOpen = targets.filter((target) => !primaryCovered.has(target.date) && target.tier !== "holiday");
 
   const backups = backupOptions(input, stillOpen, new Set(primaryOptions.map((option) => option.id)));
 
@@ -115,36 +120,36 @@ export function buildPlan(input: PlanInput): PlanResult {
   const picks = [...primaryPicks, ...backupPicks];
 
   const coverage = targets
-    .filter((target) => target.weight >= HOLIDAY_WEIGHT)
+    .filter((target) => target.tier !== "holiday")
     .map((target) => ({
       date: target.date,
       label: target.label,
-      kind: target.kind,
-      tag: target.tag,
-      weight: target.weight,
+      priority: target.tier as Priority,
       covered: primaryCovered.has(target.date),
       natural: natural.has(target.date),
     }))
     .sort((a, b) => cmp(a.date, b.date));
 
-  const count = (tag: Target["tag"]) => {
-    const rows = coverage.filter((row) => row.tag === tag);
+  const count = (priority: Priority) => {
+    const rows = coverage.filter((row) => row.priority === priority);
     return { covered: rows.filter((row) => row.covered).length, total: rows.length };
   };
+  const needs = count("need");
+  const wants = count("want");
+  const uncovered = coverage.filter((row) => !row.covered);
 
   if (input.budget <= 0) notes.push("Set a vacation-day balance above zero to build a plan.");
-  if (targets.filter((target) => target.kind === "must" || target.tag !== "other" || target.weight > HOLIDAY_WEIGHT).length === 0) {
-    notes.push("Mark must-haves and nice-to-haves on the Dates tab. Worked holidays are included only as light extras.");
+  if (!coverage.length) notes.push("Mark Needs and Wants on the Dates screen. Worked holidays are light extras and never replace a Need or a Want.");
+  if (uncovered.some((row) => row.priority === "need")) {
+    notes.push(`Still short of Needs: ${uncovered.filter((row) => row.priority === "need").map((row) => friendlyShort(row.date)).join(", ")}.`);
   }
-  const missedMust = coverage.filter((row) => row.kind === "must" && !row.covered);
-  if (missedMust.length) {
-    notes.push(`Still short of must-haves: ${missedMust.map((row) => friendlyShort(row.date)).join(", ")}. Raise the day balance or drop a lower must-have.`);
-  }
+  notes.push(
+    `Needs covered ${needs.covered}/${needs.total}, Wants covered ${wants.covered}/${wants.total}. A Need is never dropped to pick up Wants.`,
+  );
   notes.push(
     "NSS awards one choice per round. With all six rounds open you receive master-list items 1 through 6, which are the picks sized to the day budget. Later items are substitutes if an earlier choice is gone.",
   );
 
-  const userTargets = coverage.filter((row) => row.weight > HOLIDAY_WEIGHT || row.kind === "must");
   return {
     picks,
     primary: primaryPicks,
@@ -152,34 +157,29 @@ export function buildPlan(input: PlanInput): PlanResult {
     daysUsed: sumCost(primaryOptions),
     budget: input.budget,
     coverage,
-    homeGames: count("home"),
-    awayGames: count("away"),
-    allTargets: {
-      covered: userTargets.filter((row) => row.covered).length,
-      total: userTargets.length,
-    },
+    needs,
+    wants,
+    uncovered,
     notes,
   };
 }
 
-function mergeHolidayTargets(input: PlanInput): Target[] {
-  const targets = input.targets.map((target) => ({ ...target }));
+function mergeHolidayTargets(input: PlanInput): PlanTarget[] {
+  const targets: PlanTarget[] = input.targets.map((target) => ({
+    date: target.date,
+    label: target.label,
+    tier: target.priority,
+  }));
   if (!input.rules.considerHolidays) return targets;
   const have = new Set(targets.map((target) => target.date));
   for (const holiday of workedPlanningHolidays(input.platoon)) {
     if (have.has(holiday.holiday.date)) continue;
-    targets.push({
-      date: holiday.holiday.date,
-      kind: "nice",
-      weight: HOLIDAY_WEIGHT,
-      label: holiday.holiday.name,
-      tag: "other",
-    });
+    targets.push({ date: holiday.holiday.date, label: holiday.holiday.name, tier: "holiday" });
   }
   return targets;
 }
 
-function forcedOption(input: PlanInput, target: Target): Option | null {
+function forcedOption(input: PlanInput, target: PlanTarget): Option | null {
   const { platoon, rules } = input;
   if (rules.betweenShiftTakesSegment && isBetweenShift(platoon, target.date)) {
     const item = segmentForBetween(platoon, target.date);
@@ -197,10 +197,10 @@ function forcedOption(input: PlanInput, target: Target): Option | null {
   return null;
 }
 
-function packForced(options: Option[], targets: Target[], budget: number): Option[] {
-  const weight = new Map<string, number>();
-  for (const target of targets) weight.set(target.date, (weight.get(target.date) ?? 0) + (target.kind === "must" ? 1_000_000 : target.weight));
-  const ranked = [...options].sort((a, b) => (weight.get(b.serves) ?? 0) - (weight.get(a.serves) ?? 0) || a.serves.localeCompare(b.serves));
+function packForced(options: Option[], targets: PlanTarget[], budget: number): Option[] {
+  const needs = new Set(targets.filter((target) => target.tier === "need").map((target) => target.date));
+  const value = (option: Option) => option.shifts.filter((iso) => needs.has(iso)).length + option.shifts.filter((iso) => needs.has(addDays(iso, 1)) || needs.has(addDays(iso, -1))).length;
+  const ranked = [...options].sort((a, b) => value(b) - value(a) || a.serves.localeCompare(b.serves));
   const kept: Option[] = [];
   let days = 0;
   for (const option of ranked) {
@@ -212,14 +212,13 @@ function packForced(options: Option[], targets: Target[], budget: number): Optio
   return kept;
 }
 
-function candidatesFor(input: PlanInput, uncovered: Target[], skip: Set<string>): Option[] {
+function candidatesFor(input: PlanInput, uncovered: PlanTarget[], skip: Set<string>): Option[] {
   const byId = new Map<string, Option>();
   const add = (option: Option | null) => {
     if (!option || skip.has(option.id) || byId.has(option.id)) return;
     byId.set(option.id, option);
   };
   for (const target of uncovered) {
-    if (target.weight <= 0) continue;
     for (const option of optionsCovering(input, target, false)) add(option);
   }
   // A segment that sweeps up two or more remaining targets can beat two separate shifts.
@@ -233,7 +232,7 @@ function candidatesFor(input: PlanInput, uncovered: Target[], skip: Set<string>)
   return [...byId.values()].sort((a, b) => a.serves.localeCompare(b.serves) || a.id.localeCompare(b.id));
 }
 
-function optionsCovering(input: PlanInput, target: Target, allowMiddle: boolean): Option[] {
+function optionsCovering(input: PlanInput, target: PlanTarget, allowMiddle: boolean): Option[] {
   const { platoon, rules } = input;
   const out: Option[] = [];
   if (isWorkday(platoon, target.date)) {
@@ -277,23 +276,28 @@ function breakExtension(platoon: Platoon, iso: string): { date: string; role: Sh
   return null;
 }
 
-function backupOptions(input: PlanInput, open: Target[], skip: Set<string>): Option[] {
+function backupOptions(input: PlanInput, open: PlanTarget[], skip: Set<string>): Option[] {
   const byId = new Map<string, Option>();
-  const weightOf = new Map(open.map((target) => [target.date, target.weight]));
-  const rankedTargets = [...open].sort((a, b) => b.weight - a.weight || a.date.localeCompare(b.date));
+  const tierOf = new Map(open.map((target) => [target.date, target.tier]));
+  const rankedTargets = [...open].sort((a, b) => tierRank(a.tier) - tierRank(b.tier) || a.date.localeCompare(b.date));
   for (const target of rankedTargets) {
     const choices = optionsCovering(input, target, true).sort((a, b) => roleRank(a.shiftRole) - roleRank(b.shiftRole) || a.id.localeCompare(b.id));
     const best = choices.find((option) => !skip.has(option.id) && !byId.has(option.id));
     if (best) byId.set(best.id, best);
   }
   return [...byId.values()].sort((a, b) => {
-    const wa = weightOf.get(a.serves) ?? 0;
-    const wb = weightOf.get(b.serves) ?? 0;
-    if (wa !== wb) return wb - wa;
+    const tier = tierRank(tierOf.get(a.serves) ?? "want") - tierRank(tierOf.get(b.serves) ?? "want");
+    if (tier !== 0) return tier;
     const role = roleRank(a.shiftRole) - roleRank(b.shiftRole);
     if (role !== 0) return role;
     return a.serves.localeCompare(b.serves);
   });
+}
+
+function tierRank(tier: Tier): number {
+  if (tier === "need") return 0;
+  if (tier === "want") return 1;
+  return 2;
 }
 
 function roleRank(role: ShiftRole | undefined): number {
@@ -308,12 +312,14 @@ function search(
   baseShifts: string[],
   dayBudget: number,
   pickBudget: number,
-  targets: Target[],
+  targets: PlanTarget[],
   commuter: boolean,
   flights: FlightOptions,
 ): Option[] {
   if (dayBudget <= 0 || pickBudget <= 0 || candidates.length === 0) return [];
-  let bestScore = -1;
+  let bestNeeds = -1;
+  let bestWants = -1;
+  let bestHolidays = -1;
   let bestKey = "\uffff";
   let bestDays = Number.POSITIVE_INFINITY;
   let bestIds = "\uffff";
@@ -321,24 +327,32 @@ function search(
 
   const consider = (chosen: number[], shifts: string[]) => {
     const covered = coveredDates(input.platoon, shifts, commuter, flights);
-    let score = 0;
+    let needs = 0;
+    let wants = 0;
+    let holidays = 0;
     const hit: string[] = [];
     for (const target of targets) {
       if (!covered.has(target.date)) continue;
-      score += target.kind === "must" ? 1_000_000 + target.weight : target.weight;
-      hit.push(target.date);
+      if (target.tier === "need") needs += 1;
+      else if (target.tier === "want") wants += 1;
+      else holidays += 1;
+      if (target.tier !== "holiday") hit.push(target.date);
     }
     hit.sort();
     const key = hit.join(",");
     const days = chosen.reduce((sum, index) => sum + candidates[index].dayCost, 0);
     const ids = chosen.map((index) => candidates[index].id).sort().join(",");
     const better =
-      score > bestScore ||
-      (score === bestScore && key < bestKey) ||
-      (score === bestScore && key === bestKey && days < bestDays) ||
-      (score === bestScore && key === bestKey && days === bestDays && ids < bestIds);
+      needs > bestNeeds ||
+      (needs === bestNeeds && wants > bestWants) ||
+      (needs === bestNeeds && wants === bestWants && holidays > bestHolidays) ||
+      (needs === bestNeeds && wants === bestWants && holidays === bestHolidays && key < bestKey) ||
+      (needs === bestNeeds && wants === bestWants && holidays === bestHolidays && key === bestKey && days < bestDays) ||
+      (needs === bestNeeds && wants === bestWants && holidays === bestHolidays && key === bestKey && days === bestDays && ids < bestIds);
     if (better) {
-      bestScore = score;
+      bestNeeds = needs;
+      bestWants = wants;
+      bestHolidays = holidays;
       bestKey = key;
       bestDays = days;
       bestIds = ids;
@@ -371,7 +385,7 @@ function toPicks(
   options: Option[],
   role: "primary" | "backup",
   input: PlanInput,
-  targets: Target[],
+  targets: PlanTarget[],
   commuter: boolean,
   flights: FlightOptions,
   already: string[] = [],
@@ -386,7 +400,7 @@ function toPicks(
     running.push(...option.shifts);
     const after = coveredDates(input.platoon, running, commuter, flights);
     const covers = targets
-      .filter((target) => !before.has(target.date) && after.has(target.date) && target.weight > HOLIDAY_WEIGHT)
+      .filter((target) => target.tier !== "holiday" && !before.has(target.date) && after.has(target.date))
       .map((target) => target.date)
       .sort();
     return describe(option, role, covers);
