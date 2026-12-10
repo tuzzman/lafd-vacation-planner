@@ -38,7 +38,7 @@ describe("reference C-shift case", () => {
     expect(plan.wants).toEqual({ covered: 7, total: 9 });
     expect(plan.uncovered.map((row) => row.date).sort()).toEqual(["2027-02-26", "2027-03-09"]);
     expect(plan.uncovered.every((row) => row.priority === "want")).toBe(true);
-    expect(plan.notes.some((note) => note.includes("Needs covered 11/11, Wants covered 7/9"))).toBe(true);
+    expect(plan.notes.some((note) => note.includes("[Need] covered 11/11") && note.includes("[Want] covered 7/9"))).toBe(true);
   });
 
   it("lays the master list into NSS rounds, round k starting at item k", () => {

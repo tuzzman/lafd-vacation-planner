@@ -3,6 +3,7 @@ import { breakIndex, isBetweenShift, isWorkday, shiftRole, type Platoon, type Sh
 import { coveredDates, type FlightOptions } from "./home";
 import { workedPlanningHolidays } from "./holidays";
 import { segment, segmentForBetween, segmentForShift, SEGMENT_DAY_COST, SHIFT_DAY_COST, type VacationSegment } from "./segments";
+import { priorityPlain } from "./priorityLabel";
 import type { Priority, Rules, Target } from "./types";
 
 export const MAX_ROUNDS = 6;
@@ -98,7 +99,7 @@ export function buildPlan(input: PlanInput): PlanResult {
   if (forcedDays > input.budget || forced.length > MAX_ROUNDS) {
     forcedFit = packForced(forced, targets, input.budget);
     forcedDays = sumCost(forcedFit);
-    notes.push("The Need segments do not all fit in the day budget and the six NSS rounds. The ones that cover the most Needs were kept.");
+    notes.push(`The segments for ${priorityPlain("need")} dates do not all fit in the day budget and the six NSS rounds. The ones that cover the most ${priorityPlain("need")} dates were kept.`);
   }
 
   const baseShifts = forcedFit.flatMap((option) => option.shifts);
@@ -139,12 +140,12 @@ export function buildPlan(input: PlanInput): PlanResult {
   const uncovered = coverage.filter((row) => !row.covered);
 
   if (input.budget <= 0) notes.push("Set a vacation-day balance above zero to build a plan.");
-  if (!coverage.length) notes.push("Mark Needs and Wants on the Dates screen. Worked holidays are light extras and never replace a Need or a Want.");
+  if (!coverage.length) notes.push(`Mark dates on the Dates screen as ${priorityPlain("need")} or ${priorityPlain("want")}. Worked holidays are light extras and never take the place of either label.`);
   if (uncovered.some((row) => row.priority === "need")) {
-    notes.push(`Still short of Needs: ${uncovered.filter((row) => row.priority === "need").map((row) => friendlyShort(row.date)).join(", ")}.`);
+    notes.push(`Still open ${priorityPlain("need")} dates: ${uncovered.filter((row) => row.priority === "need").map((row) => friendlyShort(row.date)).join(", ")}.`);
   }
   notes.push(
-    `Needs covered ${needs.covered}/${needs.total}, Wants covered ${wants.covered}/${wants.total}. A Need is never dropped to pick up Wants.`,
+    `${priorityPlain("need")} covered ${needs.covered}/${needs.total}. ${priorityPlain("want")} covered ${wants.covered}/${wants.total}. A ${priorityPlain("need")} date is never dropped to cover ${priorityPlain("want")} dates.`,
   );
   notes.push(
     "NSS awards one choice per round. With all six rounds open you receive master-list items 1 through 6, which are the picks sized to the day budget. Later items are substitutes if an earlier choice is gone.",

@@ -5,6 +5,7 @@ import { nssTable } from "./domain/nss";
 import { rankCodes, type RankedCode } from "./domain/rank";
 import { CSV_TEMPLATE, parseDates } from "./domain/schedule";
 import { planningHolidays } from "./domain/holidays";
+import { priorityBadge, priorityPlain } from "./domain/priorityLabel";
 import { CLEAR_ALL_CONFIRM, hasPlannerContents, IMPORT_REPLACE_CONFIRM, JSON_BACKUP_INTRO, JSON_BACKUP_POINTS } from "./domain/jsonHelp";
 import { flightsOf, RANKS, type AppState, type Priority, type Target } from "./domain/types";
 import { confirmClearAll, exitExample, exportPayload, getState, importPayload, isExampleMode, loadExample, replaceState, update } from "./state";
@@ -63,6 +64,10 @@ function currentFocusKey(): string | null {
   const active = document.activeElement;
   if (!(active instanceof HTMLElement)) return null;
   return active.dataset.key ?? null;
+}
+
+function renderLabeledText(text: string): string {
+  return esc(text).replaceAll("[Need]", priorityBadge("need")).replaceAll("[Want]", priorityBadge("want"));
 }
 
 function cssEscape(value: string): string {
@@ -162,17 +167,17 @@ function profileView(state: AppState): string {
         <label class="check"><input data-key="field:lateFlightBack" data-field="lateFlightBack" type="checkbox" ${profile.lateFlightBack ? "checked" : ""} /><span>Late flight back the night before the next shift<small>The last day of a long break counts as home.</small></span></label>
       </div>
       <h3>How the plan chooses</h3>
-      <label class="check"><input data-key="field:preferShiftTiedToBreak" data-field="preferShiftTiedToBreak" type="checkbox" ${rules.preferShiftTiedToBreak ? "checked" : ""} /><span>Prefer single shifts tied to a 4-day break<small>A Need on the middle shift takes the whole segment instead of an isolated day.</small></span></label>
-      <label class="check"><input data-key="field:betweenShiftTakesSegment" data-field="betweenShiftTakesSegment" type="checkbox" ${rules.betweenShiftTakesSegment ? "checked" : ""} /><span>Need on a between-shift day takes the segment<small>That single off day is not a long enough break until the shifts around it are off too.</small></span></label>
+      <label class="check"><input data-key="field:preferShiftTiedToBreak" data-field="preferShiftTiedToBreak" type="checkbox" ${rules.preferShiftTiedToBreak ? "checked" : ""} /><span>Prefer single shifts tied to a 4-day break<small>A ${priorityBadge("need")} date on the middle shift takes the whole segment instead of an isolated day.</small></span></label>
+      <label class="check"><input data-key="field:betweenShiftTakesSegment" data-field="betweenShiftTakesSegment" type="checkbox" ${rules.betweenShiftTakesSegment ? "checked" : ""} /><span>A ${priorityBadge("need")} date on a between-shift day takes the segment<small>That single off day is not a long enough break until the shifts around it are off too.</small></span></label>
       <label class="check"><input data-key="field:considerHolidays" data-field="considerHolidays" type="checkbox" ${rules.considerHolidays ? "checked" : ""} /><span>Factor in 2027 holidays<small>Worked holidays are light extras. Holiday off-days sink to the bottom of the Assign-Hire list.</small></span></label>
       <label class="check"><input data-key="field:commuterHomeModel" data-field="commuterHomeModel" type="checkbox" ${rules.commuterHomeModel ? "checked" : ""} /><span>Commuter home model<small>Only breaks of 3 or more off days count as covered.</small></span></label>
       <div class="stack" style="margin-top:0.8rem">
         <button class="primary" type="button" data-key="example" data-action="example">Load the anonymized C-shift example</button>
         <details class="json-help">
           <summary>What is Export / Import JSON?</summary>
-          <p>${esc(JSON_BACKUP_INTRO)}</p>
+          <p>${renderLabeledText(JSON_BACKUP_INTRO)}</p>
           <ul>
-            ${JSON_BACKUP_POINTS.map((point) => `<li>${esc(point)}</li>`).join("")}
+            ${JSON_BACKUP_POINTS.map((point) => `<li>${renderLabeledText(point)}</li>`).join("")}
           </ul>
         </details>
         <button class="ghost" type="button" data-key="export" data-action="export">Export JSON</button>
@@ -201,20 +206,19 @@ function datesView(state: AppState): string {
         <h2>${monthName(month - 1)} ${year}</h2>
         <button class="icon-btn" type="button" data-key="month:1" data-action="month" data-value="1" aria-label="Next month">›</button>
       </div>
-      <p class="help">${platoon} shift work days are shaded. Tap a day to mark it. Off days show that day’s Assign-Hire code.</p>
-      <div class="mode" role="radiogroup" aria-label="How a tap marks a day">
-        <button type="button" data-key="mark:need" data-action="mark" data-value="need" aria-pressed="${markMode === "need"}">Need</button>
-        <button type="button" data-key="mark:want" data-action="mark" data-value="want" aria-pressed="${markMode === "want"}">Want</button>
+      <p class="help">${platoon} shift work days are shaded. Add the dates you'd like off, then mark each one with a priority. Off days show that day’s Assign-Hire code.</p>
+      <div class="mode" role="radiogroup" aria-label="Priority for the next date you tap">
+        <button type="button" data-key="mark:need" data-action="mark" data-value="need" aria-pressed="${markMode === "need"}" aria-label="Set the next date to priority Need">${priorityBadge("need")}</button>
+        <button type="button" data-key="mark:want" data-action="mark" data-value="want" aria-pressed="${markMode === "want"}" aria-label="Set the next date to priority Want">${priorityBadge("want")}</button>
         <button type="button" data-key="mark:clear" data-action="mark" data-value="clear" aria-pressed="${markMode === "clear"}">Clear</button>
       </div>
+      <p class="priority-legend">${priorityBadge("need")} is must-have and is covered first. ${priorityBadge("want")} is nice-to-have and is covered if days remain.</p>
       <div class="dow" aria-hidden="true">${["S", "M", "T", "W", "T", "F", "S"].map((d) => `<span>${d}</span>`).join("")}</div>
       <div class="grid" role="grid" aria-label="${monthName(month - 1)} ${year}">
         ${cells.map((iso) => iso ? dayButton(iso, platoon, targetByDate.get(iso)) : `<span class="blank"></span>`).join("")}
       </div>
       <ul class="legend">
         <li><i class="swatch ${platoon.toLowerCase()}"></i> ${platoon} works</li>
-        <li><i class="swatch must"></i> Need</li>
-        <li><i class="swatch nice"></i> Want</li>
       </ul>
       <div class="detail" aria-live="polite">
         <strong>${weekdayName(focusedDay)}, ${friendly(focusedDay)}</strong>
@@ -229,7 +233,7 @@ function datesView(state: AppState): string {
             <li>
               <div class="row">
                 <strong>${friendlyShort(target.date)}</strong>
-                <button class="text-btn" type="button" data-key="priority:${target.date}" data-action="priority" data-date="${target.date}" data-value="${target.priority === "need" ? "want" : "need"}" aria-label="Change ${friendly(target.date)} to ${target.priority === "need" ? "Want" : "Need"}">${target.priority === "need" ? "Need" : "Want"}</button>
+                <button class="text-btn" type="button" data-key="priority:${target.date}" data-action="priority" data-date="${target.date}" data-value="${target.priority === "need" ? "want" : "need"}" aria-label="Change ${friendly(target.date)} to priority ${target.priority === "need" ? "Want" : "Need"}">${priorityBadge(target.priority)}</button>
                 <button class="text-btn" type="button" data-key="remove:${target.date}" data-action="remove" data-date="${target.date}">Remove</button>
               </div>
               <label class="visually-hidden" for="label-${target.date}">Label for ${friendly(target.date)}</label>
@@ -239,12 +243,12 @@ function datesView(state: AppState): string {
     </article>
     <article class="card">
       <h2>Import dates</h2>
-      <p class="help">Paste a CSV, one date per line, an .ics calendar, or an HTML table. A line can be 2/16/2027, 2027-02-16, or Feb 16. Dates outside 2027 are skipped. A file priority of Need or Want overrides the default below.</p>
+      <p class="help">Paste a CSV, one date per line, an .ics calendar, or an HTML table. A line can be 2/16/2027, 2027-02-16, or Feb 16. Dates outside 2027 are skipped. If the file names a priority, that ${priorityBadge("need")} or ${priorityBadge("want")} label is used instead of the default below.</p>
       <fieldset class="field">
-        <legend>Default priority for this import</legend>
+        <legend>Default priority for dates in this import</legend>
         <div class="segmented">
-          <button type="button" data-key="import-priority:need" data-action="import-priority" data-value="need" aria-pressed="${importPriority === "need"}">Need</button>
-          <button type="button" data-key="import-priority:want" data-action="import-priority" data-value="want" aria-pressed="${importPriority === "want"}">Want</button>
+          <button type="button" data-key="import-priority:need" data-action="import-priority" data-value="need" aria-pressed="${importPriority === "need"}" aria-label="Default import priority Need">${priorityBadge("need")}</button>
+          <button type="button" data-key="import-priority:want" data-action="import-priority" data-value="want" aria-pressed="${importPriority === "want"}" aria-label="Default import priority Want">${priorityBadge("want")}</button>
         </div>
       </fieldset>
       <label class="field"><span>Paste dates, CSV, ICS, or a table</span><textarea data-key="field:schedule" data-field="schedule" placeholder="2/16/2027 Family event&#10;2027-04-20 Wedding&#10;Feb 16"></textarea></label>
@@ -286,18 +290,18 @@ function planView(state: AppState, plan: PlanResult): string {
   return `
     <article class="card">
       <h2>Your ${state.profile.vacationDays}-day plan</h2>
-      <p class="help">${state.profile.platoon} shift · ${state.profile.rank} · ${state.profile.travel === "commuter" ? "commuter" : "local"}. Needs are covered before any Want. Change the rules on Profile and this rebuilds.</p>
+      <p class="help">${state.profile.platoon} shift · ${state.profile.rank} · ${state.profile.travel === "commuter" ? "commuter" : "local"}. A ${priorityBadge("need")} date is covered before any ${priorityBadge("want")} date. Change the rules on Profile and this rebuilds.</p>
       <div class="stats">
         <div class="stat"><b>${plan.daysUsed}/${plan.budget}</b><span>days in the plan</span></div>
-        <div class="stat"><b>${plan.needs.covered}/${plan.needs.total}</b><span>Needs covered</span></div>
-        <div class="stat"><b>${plan.wants.covered}/${plan.wants.total}</b><span>Wants covered</span></div>
+        <div class="stat"><b>${plan.needs.covered}/${plan.needs.total}</b><span>${priorityBadge("need")} covered</span></div>
+        <div class="stat"><b>${plan.wants.covered}/${plan.wants.total}</b><span>${priorityBadge("want")} covered</span></div>
       </div>
       <div class="stack">
         ${plan.primary.map((pick, index) => pickCard(pick, index + 1, state)).join("")}
         ${plan.backups.length ? `<h3>Backups, if an earlier choice is gone</h3>` : ""}
         ${plan.backups.map((pick, index) => pickCard(pick, plan.primary.length + index + 1, state)).join("")}
       </div>
-      <ul class="notes">${plan.notes.map((note) => `<li>${esc(note)}</li>`).join("")}</ul>
+      <ul class="notes">${plan.notes.map((note) => `<li>${renderLabeledText(note)}</li>`).join("")}</ul>
     </article>
     <article class="card">
       <h2>Coverage</h2>
@@ -305,9 +309,9 @@ function planView(state: AppState, plan: PlanResult): string {
         ${plan.coverage.map((row) => `
           <li>
             <div><strong>${friendlyShort(row.date)}</strong> ${esc(row.label)}${row.natural ? " · already off" : ""}</div>
-            <span class="tag ${row.covered ? "want" : "must"}">${row.covered ? "Covered" : "Open"} · ${row.priority === "need" ? "Need" : "Want"}</span>
+            <span class="tag ${row.covered ? "want" : "must"}">${row.covered ? "Covered" : "Open"} ${priorityBadge(row.priority)}</span>
           </li>`).join("")}
-        ${plan.uncovered.length ? `<p class="help">Still open: ${plan.uncovered.map((row) => `${friendlyShort(row.date)} (${row.priority === "need" ? "Need" : "Want"})`).join(", ")}.</p>` : `<p class="help">Every marked date is covered.</p>`}
+        ${plan.uncovered.length ? `<p class="help">${renderLabeledText(`Still open: ${plan.uncovered.map((row) => `${friendlyShort(row.date)} ${priorityPlain(row.priority)}`).join(", ")}.`)}</p>` : `<p class="help">Every marked date is covered.</p>`}
       </ul>
     </article>`;
 }
@@ -320,7 +324,7 @@ function pickCard(pick: PlanPick, index: number, state: AppState): string {
   const range = pick.kind === "segment" ? `${friendlyShort(pick.segmentStart!)}–${friendlyShort(pick.segmentEnd!)} · ` : "";
   const covers = pick.covers.length
     ? pick.covers.map((date) => `${friendlyShort(date)} ${labels.get(date) ?? ""}`.trim()).join(", ")
-    : "No extra date. It still protects the break around a Need.";
+    : `No extra date. It still protects the break around a ${priorityPlain("need")} date.`;
   return `
     <article class="pick ${pick.role === "backup" ? "backup" : ""}">
       <header>
@@ -329,7 +333,7 @@ function pickCard(pick: PlanPick, index: number, state: AppState): string {
       </header>
       <p class="help" style="margin:0">${range}${pick.kind === "segment" ? `shifts ${pick.shifts.map(friendlyShort).join(", ")}` : pick.shiftRole === "middle" ? "Middle shift" : "Tied to a 4-day break"}</p>
       <p class="entry"><span class="visually-hidden">NSS line. </span>${esc(pick.line)} → ${esc(pick.entry)}</p>
-      <p class="help" style="margin:0">Covers ${esc(covers)}</p>
+      <p class="help" style="margin:0">${renderLabeledText(covers.startsWith("No extra") ? covers : `Covers ${covers}`)}</p>
     </article>`;
 }
 
@@ -377,7 +381,7 @@ function guideView(state: AppState, plan: PlanResult, ranking: RankedCode[]): st
               <div class="code-no">${item.rank}</div>
               <div class="code-body">
                 <div class="code-name">${item.code}</div>
-                <p class="reason">${esc(item.reason)}</p>
+                <p class="reason">${renderLabeledText(item.reason)}</p>
               </div>
             </article>`).join("")}
         </div>
@@ -397,7 +401,7 @@ function guideView(state: AppState, plan: PlanResult, ranking: RankedCode[]): st
               <div class="${row.works ? "on" : "off"}">${row.works ? "Work" : `Off ${row.code}`}</div>
             </article>`).join("")}
         </div>
-        <p class="help">A segment that includes Thanksgiving, Christmas Eve, or Christmas needs a work guarantor, and so does a single vacation day on New Year’s Day, Easter, July 4, Thanksgiving, Christmas Eve, or Christmas. This planner does not find a guarantor for you.</p>
+        <p class="help">A segment that includes Thanksgiving, Christmas Eve, or Christmas requires a work guarantor, and so does a single vacation day on New Year’s Day, Easter, July 4, Thanksgiving, Christmas Eve, or Christmas. This planner does not find a guarantor for you.</p>
         <p class="help">B segment 1 and A segment 41 are printed in Special Order No. 2 as a single in-year shift (1/2/2027 and 12/30). The planner uses the full 13-day range so all three shifts stay with the segment.</p>
       </article>
     </section>`;

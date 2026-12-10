@@ -198,6 +198,27 @@ textarea { min-height: 7rem; resize: vertical; }
 .tag { font-size: 0.72rem; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
 .tag.must { color: var(--must); }
 .tag.want { color: var(--b); }
+.prio {
+  display: inline-block;
+  margin: 0 0.12rem;
+  padding: 0.06rem 0.42rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  line-height: 1.35;
+  text-transform: none;
+  vertical-align: 1px;
+  white-space: nowrap;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+.prio-need { background: #9f1239; color: #fff; }
+.prio-want { background: #dbeafe; color: #1e3a8a; box-shadow: inset 0 0 0 1px #93c5fd; }
+button[aria-pressed="true"] .prio-need { background: #fff; color: #9f1239; }
+button[aria-pressed="true"] .prio-want { background: #fff; color: #1e3a8a; box-shadow: none; }
+.priority-legend { margin: 0.55rem 0 0.2rem; font-size: 0.92rem; }
+.stat span .prio { margin: 0 0.15rem 0 0; }
 
 .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.5rem; margin-bottom: 0.8rem; }
 .stat { background: #faf7f2; border-radius: 14px; padding: 0.7rem; text-align: center; }
