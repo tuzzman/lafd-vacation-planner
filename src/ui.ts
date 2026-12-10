@@ -1,0 +1,661 @@
+import { ahCode, isBetweenShift, isWorkday, shiftRole, type Platoon } from "./domain/cycle";
+import { friendly, friendlyShort, monthName, weekdayName, weekdayShort } from "./domain/dates";
+import { buildPlan, type PlanPick, type PlanResult } from "./domain/optimize";
+import { nssTable } from "./domain/nss";
+import { rankCodes, type RankedCode } from "./domain/rank";
+import { parseSchedule } from "./domain/schedule";
+import { planningHolidays } from "./domain/holidays";
+import { AWAY_WEIGHT, flightsOf, HOME_WEIGHT, MUST_WEIGHT, NICE_WEIGHT, RANKS, type AppState, type Target } from "./domain/types";
+import { exportPayload, getState, importPayload, loadExample, replaceState, update } from "./state";
+
+type Tab = "profile" | "dates" | "plan" | "guide";
+type GuidePane = "nss" | "ah" | "holidays";
+type MarkMode = "nice" | "must" | "clear";
+
+let tab: Tab = "profile";
+let pane: GuidePane = "nss";
+let markMode: MarkMode = "nice";
+let message = "";
+let focusedDay = "2027-02-16";
+let cacheKey = "";
+let cache: { plan: PlanResult; ranking: RankedCode[] } | null = null;
+let keepScroll = false;
+
+export function mount(root: HTMLElement): void {
+  root.addEventListener("click", onClick);
+  root.addEventListener("change", onChange);
+  root.addEventListener("keydown", onKey);
+  render(root);
+}
+
+function render(root: HTMLElement): void {
+  const y = keepScroll ? window.scrollY : 0;
+  keepScroll = false;
+  const state = getState();
+  root.innerHTML = shell(state);
+  window.scrollTo(0, y);
+}
+
+function shell(state: AppState): string {
+  const plan = tab === "plan" || tab === "guide" ? ensureComputed(state) : null;
+  return `
+    <a class="skip" href="#main">Skip to content</a>
+    <div class="app">
+      <header class="top">
+        <div class="brand">
+          <p class="eyebrow">Unofficial planning aid</p>
+          <h1>LAFD 2027 Vacation &amp; AH Planner</h1>
+          <p class="sub">Platoon duty · vacation segments and Assign-Hire codes</p>
+        </div>
+        <button class="pill" data-platoon="${state.profile.platoon}" data-action="jump" data-tab="profile" type="button">
+          ${state.profile.platoon} shift
+        </button>
+      </header>
+      <p class="banner" role="note">
+        <strong>Not an LAFD system.</strong> This is an unofficial planning aid. Verify every segment, frag day, and Assign-Hire code against the official Special Orders and NSS before you submit. Rules and dates can change.
+      </p>
+      <main id="main">
+        <section class="tab ${tab === "profile" ? "active" : ""}" data-panel="profile">${profileView(state)}</section>
+        <section class="tab ${tab === "dates" ? "active" : ""}" data-panel="dates">${datesView(state)}</section>
+        <section class="tab ${tab === "plan" ? "active" : ""}" data-panel="plan">${plan ? planView(state, plan.plan) : ""}</section>
+        <section class="tab print-source ${tab === "guide" ? "active" : ""}" data-panel="guide">${plan ? guideView(state, plan.plan, plan.ranking) : ""}</section>
+      </main>
+      <nav class="nav" aria-label="Sections">
+        ${navButton("profile", "Profile")}
+        ${navButton("dates", "Dates")}
+        ${navButton("plan", "Plan")}
+        ${navButton("guide", "Guide")}
+      </nav>
+    </div>`;
+}
+
+function navButton(id: Tab, label: string): string {
+  return `<button type="button" data-action="tab" data-tab="${id}" ${tab === id ? 'aria-current="page"' : ""}>${label}</button>`;
+}
+
+function profileView(state: AppState): string {
+  const { profile, rules } = state;
+  return `
+    <article class="card">
+      <h2>Who is planning</h2>
+      <p class="help">Nothing here is sent anywhere. It stays in this browser. Do not put your name, employee id, or address in the labels.</p>
+      ${message ? `<p class="msg" role="status">${esc(message)}</p>` : ""}
+      <fieldset class="field">
+        <legend>Platoon</legend>
+        <div class="segmented" role="radiogroup" aria-label="Platoon">
+          ${(["A", "B", "C"] as const).map((platoon) => `
+            <button type="button" class="choice" data-platoon="${platoon}" data-action="platoon" data-value="${platoon}" aria-pressed="${profile.platoon === platoon}">${platoon} shift</button>
+          `).join("")}
+        </div>
+      </fieldset>
+      <label class="field">
+        <span>Rank</span>
+        <select data-field="rank">
+          ${RANKS.map((rank) => `<option ${rank === profile.rank ? "selected" : ""}>${esc(rank)}</option>`).join("")}
+        </select>
+      </label>
+      <div class="field">
+        <span id="days-label">Vacation days</span>
+        <div class="stepper">
+          <button type="button" data-action="days" data-value="-1" aria-label="Fewer vacation days">−</button>
+          <input id="days" aria-labelledby="days-label" data-field="days" type="number" min="0" max="96" inputmode="numeric" value="${profile.vacationDays}" />
+          <button type="button" data-action="days" data-value="1" aria-label="More vacation days">+</button>
+        </div>
+        <p class="help">Counted in 12-hour days. One 24-hour shift costs 2. One segment (three shifts) costs 6.</p>
+      </div>
+      <label class="field">
+        <span>Seniority position in rank <span class="tag">optional</span></span>
+        <input data-field="seniority" type="number" min="1" inputmode="numeric" placeholder="Leave blank" value="${profile.seniority ?? ""}" />
+        <p class="help">Used only as a reminder. The 10% vacation quota is per rank at the battalion, and this planner cannot see who else picked the same segment.</p>
+      </label>
+      <fieldset class="field">
+        <legend>Travel</legend>
+        <div class="segmented">
+          <button type="button" data-action="travel" data-value="local" aria-pressed="${profile.travel === "local"}">Local</button>
+          <button type="button" data-action="travel" data-value="commuter" aria-pressed="${profile.travel === "commuter"}">Commuter</button>
+        </div>
+        <p class="help">${profile.travel === "commuter"
+          ? "Out of state. A day counts as home only inside a break of 3 or more off days."
+          : "Any day you are off counts, including a single day between shifts."}</p>
+      </fieldset>
+      <div class="${profile.travel === "commuter" ? "" : "visually-hidden"}">
+        <label class="check"><input data-field="flyOutMorning" type="checkbox" ${profile.flyOutMorning ? "checked" : ""} /><span>Fly out the morning after a shift<small>The first day of a long break counts as home.</small></span></label>
+        <label class="check"><input data-field="lateFlightBack" type="checkbox" ${profile.lateFlightBack ? "checked" : ""} /><span>Late flight back the night before the next shift<small>The last day of a long break counts as home.</small></span></label>
+      </div>
+      <h3>How the plan chooses</h3>
+      <label class="check"><input data-field="preferShiftTiedToBreak" type="checkbox" ${rules.preferShiftTiedToBreak ? "checked" : ""} /><span>Prefer single shifts tied to a 4-day break<small>A must-have on the middle shift takes the whole segment instead of an isolated day.</small></span></label>
+      <label class="check"><input data-field="betweenShiftTakesSegment" type="checkbox" ${rules.betweenShiftTakesSegment ? "checked" : ""} /><span>Must-have on a between-shift day takes the segment<small>That single off day is not a home block until the shifts around it are off too.</small></span></label>
+      <label class="check"><input data-field="considerHolidays" type="checkbox" ${rules.considerHolidays ? "checked" : ""} /><span>Factor in 2027 holidays<small>Worked holidays are light extras. Holiday off-days sink to the bottom of the Assign-Hire list.</small></span></label>
+      <label class="check"><input data-field="commuterHomeModel" type="checkbox" ${rules.commuterHomeModel ? "checked" : ""} /><span>Commuter home model<small>Only breaks of 3 or more off days count as covered.</small></span></label>
+      <div class="stack" style="margin-top:0.8rem">
+        <button class="primary" type="button" data-action="example">Load the anonymized C-shift example</button>
+        <button class="ghost" type="button" data-action="export">Export plan JSON</button>
+        <label class="ghost" style="display:block;text-align:center;padding:0.7rem">Import plan JSON
+          <input class="visually-hidden" data-field="import-json" type="file" accept="application/json,.json" />
+        </label>
+      </div>
+    </article>
+    <article class="card">
+      <h2>What this will not do</h2>
+      <p class="help">It does not log in to NSS, does not know your battalion’s quota, and does not assign codes. Six rounds can award six choices. The first six lines of the guide are sized to your day balance. Anything after that is a substitute if an earlier choice is gone. Linked segment lines (Segment #2, or consecutive segments) are all-or-nothing, so the guide keeps every segment on Segment #1 alone.</p>
+    </article>`;
+}
+
+function datesView(state: AppState): string {
+  const [year, month] = state.month.split("-").map(Number);
+  const cells = monthCells(year, month);
+  const targetByDate = new Map(state.targets.map((target) => [target.date, target]));
+  const focus = targetByDate.get(focusedDay);
+  const platoon = state.profile.platoon;
+  return `
+    <article class="card">
+      <div class="cal-head">
+        <button class="icon-btn" type="button" data-action="month" data-value="-1" aria-label="Previous month">‹</button>
+        <h2>${monthName(month - 1)} ${year}</h2>
+        <button class="icon-btn" type="button" data-action="month" data-value="1" aria-label="Next month">›</button>
+      </div>
+      <p class="help">${platoon} shift work days are shaded. Tap a day to mark it. Off days show that day’s Assign-Hire code.</p>
+      <div class="mode" role="radiogroup" aria-label="How a tap marks a day">
+        <button type="button" data-action="mark" data-value="nice" aria-pressed="${markMode === "nice"}">Nice-to-have</button>
+        <button type="button" data-action="mark" data-value="must" aria-pressed="${markMode === "must"}">Must-have</button>
+        <button type="button" data-action="mark" data-value="clear" aria-pressed="${markMode === "clear"}">Clear</button>
+      </div>
+      <div class="dow" aria-hidden="true">${["S", "M", "T", "W", "T", "F", "S"].map((d) => `<span>${d}</span>`).join("")}</div>
+      <div class="grid" role="grid" aria-label="${monthName(month - 1)} ${year}">
+        ${cells.map((iso) => iso ? dayButton(iso, platoon, targetByDate.get(iso)) : `<span class="blank"></span>`).join("")}
+      </div>
+      <ul class="legend">
+        <li><i class="swatch ${platoon.toLowerCase()}"></i> ${platoon} works</li>
+        <li><i class="swatch must"></i> Must-have</li>
+        <li><i class="swatch nice"></i> Nice-to-have</li>
+      </ul>
+      <div class="detail" aria-live="polite">
+        <strong>${weekdayName(focusedDay)}, ${friendly(focusedDay)}</strong>
+        <p class="help" style="margin:0.3rem 0 0">${dayDetail(platoon, focusedDay, focus)}</p>
+      </div>
+    </article>
+    <article class="card">
+      <h2>Marked dates</h2>
+      ${state.targets.length === 0 ? `<p class="help">None yet. Mark a few must-haves, or import a schedule.</p>` : `
+        <ul class="chips">
+          ${state.targets.map((target) => `
+            <li>
+              <div>
+                <strong>${friendlyShort(target.date)}</strong> ${esc(target.label)}
+                <div class="tag ${target.kind === "must" ? "must" : target.tag}">${target.kind === "must" ? "Must" : esc(target.tag)}</div>
+              </div>
+              <button class="text-btn" type="button" data-action="remove" data-date="${target.date}">Remove</button>
+            </li>`).join("")}
+        </ul>`}
+    </article>
+    <article class="card">
+      <h2>Import a schedule</h2>
+      <p class="help">CSV or an HTML table with a date and, if you have them, opponent and location. Home, away, “vs”, and “@” set the weight. Dates outside 2027 are skipped.</p>
+      <label class="field"><span>Paste CSV or HTML</span><textarea data-field="schedule" placeholder="date,opponent,location&#10;1/8/2027,Home opener,Home"></textarea></label>
+      <div class="row">
+        <button class="primary" type="button" data-action="import-text">Add these dates</button>
+        <label class="ghost">Choose a file
+          <input class="visually-hidden" data-field="schedule-file" type="file" accept=".csv,.html,.htm,text/csv,text/html,text/plain" />
+        </label>
+      </div>
+      ${message ? `<p class="msg" role="status">${esc(message)}</p>` : ""}
+    </article>`;
+}
+
+function dayButton(iso: string, platoon: Platoon, target: Target | undefined): string {
+  const work = isWorkday(platoon, iso);
+  const code = ahCode(platoon, iso);
+  const mark = target ? (target.kind === "must" ? "marked-must" : "marked-nice") : "";
+  const label = `${weekdayName(iso)} ${friendly(iso)}. ${work ? `${platoon} works` : `Off, code ${code}`}${target ? `. ${target.label}` : ""}`;
+  return `<button type="button" class="day ${work ? `work-${platoon}` : "off-day"} ${mark}" role="gridcell" data-action="day" data-date="${iso}" aria-label="${esc(label)}" aria-pressed="${target ? "true" : "false"}">
+    <span class="num">${Number(iso.slice(8))}</span>
+    <span class="meta">${work ? "Work" : esc(code ?? "")}</span>
+    ${target ? `<span class="flag"></span>` : ""}
+  </button>`;
+}
+
+function dayDetail(platoon: Platoon, iso: string, target: Target | undefined): string {
+  if (isWorkday(platoon, iso)) {
+    const role = shiftRole(platoon, iso);
+    const tied = role === "first" || role === "last";
+    return `${platoon} shift works this day (${role} shift of the three${tied ? ", next to a 4-day break" : ", the middle shift"}).${target ? ` Marked: ${target.label}.` : ""}`;
+  }
+  const code = ahCode(platoon, iso);
+  const between = isBetweenShift(platoon, iso);
+  return `Off. Assign-Hire code ${code}. ${between ? "Single day between two shifts." : "Inside the 4-day break."}${target ? ` Marked: ${target.label}.` : ""}`;
+}
+
+function planView(state: AppState, plan: PlanResult): string {
+  const games = plan.coverage.filter((row) => row.tag === "home" || row.tag === "away");
+  const gamesCovered = games.filter((row) => row.covered).length;
+  return `
+    <article class="card">
+      <h2>Your ${state.profile.vacationDays}-day plan</h2>
+      <p class="help">${state.profile.platoon} shift · ${state.profile.rank} · ${state.profile.travel === "commuter" ? "commuter" : "local"}. Change the rules on Profile and this rebuilds.</p>
+      <div class="stats">
+        <div class="stat"><b>${plan.daysUsed}/${plan.budget}</b><span>days in the plan</span></div>
+        <div class="stat"><b>${plan.homeGames.covered}/${plan.homeGames.total}</b><span>home games</span></div>
+        <div class="stat"><b>${gamesCovered}/${games.length}</b><span>all games</span></div>
+      </div>
+      <div class="stack">
+        ${plan.primary.map((pick, index) => pickCard(pick, index + 1, state)).join("")}
+        ${plan.backups.length ? `<h3>Backups, if an earlier choice is gone</h3>` : ""}
+        ${plan.backups.map((pick, index) => pickCard(pick, plan.primary.length + index + 1, state)).join("")}
+      </div>
+      <ul class="notes">${plan.notes.map((note) => `<li>${esc(note)}</li>`).join("")}</ul>
+    </article>
+    <article class="card">
+      <h2>Coverage</h2>
+      <ul class="chips">
+        ${plan.coverage.filter((row) => row.weight > 1 || row.kind === "must").map((row) => `
+          <li>
+            <div><strong>${friendlyShort(row.date)}</strong> ${esc(row.label)}${row.natural ? " · already off" : ""}</div>
+            <span class="tag ${row.covered ? "home" : "must"}">${row.covered ? "Covered" : "Open"}</span>
+          </li>`).join("")}
+      </ul>
+    </article>`;
+}
+
+function pickCard(pick: PlanPick, index: number, state: AppState): string {
+  const labels = new Map(state.targets.map((target) => [target.date, target.label]));
+  const title = pick.kind === "segment"
+    ? `Segment ${pick.segment}`
+    : `${weekdayShort(pick.shifts[0])} ${friendlyShort(pick.shifts[0])} shift`;
+  const range = pick.kind === "segment" ? `${friendlyShort(pick.segmentStart!)}–${friendlyShort(pick.segmentEnd!)} · ` : "";
+  const covers = pick.covers.length
+    ? pick.covers.map((date) => `${friendlyShort(date)} ${labels.get(date) ?? ""}`.trim()).join(", ")
+    : "No extra target. It still protects the break around a must-have.";
+  return `
+    <article class="pick ${pick.role === "backup" ? "backup" : ""}">
+      <header>
+        <h3>${index}. ${title}</h3>
+        <span class="tag">${pick.role === "backup" ? "Backup" : `${pick.dayCost} days`}</span>
+      </header>
+      <p class="help" style="margin:0">${range}${pick.kind === "segment" ? `shifts ${pick.shifts.map(friendlyShort).join(", ")}` : pick.shiftRole === "middle" ? "Middle shift" : "Tied to a 4-day break"}</p>
+      <p class="entry"><span class="visually-hidden">NSS line. </span>${esc(pick.line)} → ${esc(pick.entry)}</p>
+      <p class="help" style="margin:0">Covers ${esc(covers)}</p>
+    </article>`;
+}
+
+function guideView(state: AppState, plan: PlanResult, ranking: RankedCode[]): string {
+  const holidays = planningHolidays(state.profile.platoon);
+  return `
+    <article class="card">
+      <h2>One-page card</h2>
+      <p class="help">${esc(state.profile.rank)} · ${state.profile.platoon} shift · ${state.profile.vacationDays} days · ${state.profile.travel}. Unofficial. Check Special Orders and NSS.</p>
+      <div class="no-print row">
+        <button class="primary" type="button" data-action="print">Print this guide</button>
+      </div>
+      <ol class="chips" style="margin-top:0.8rem">
+        ${plan.picks.map((pick) => `<li><div><strong>${pick.kind === "segment" ? `Segment ${pick.segment}` : friendly(pick.shifts[0])}</strong><div class="entry">${esc(pick.line)} → ${esc(pick.entry)}</div></div><span class="tag">${pick.role}</span></li>`).join("")}
+      </ol>
+      <p class="help">Round k, choice 1 is master-list item k. If every earlier choice is open, rounds 1–6 award the first six lines. Later lines are substitutes. Leave Segment #2 blank.</p>
+    </article>
+    <div class="tabs no-print" role="tablist" aria-label="Guide sections">
+      <button type="button" data-action="pane" data-value="nss" aria-pressed="${pane === "nss"}">NSS form</button>
+      <button type="button" data-action="pane" data-value="ah" aria-pressed="${pane === "ah"}">AH codes</button>
+      <button type="button" data-action="pane" data-value="holidays" aria-pressed="${pane === "holidays"}">Holidays</button>
+    </div>
+    <section class="pane ${pane === "nss" ? "active" : ""}" id="pane-nss">
+      <article class="card">
+        <h2>NSS rounds</h2>
+        <p class="help">Six rounds, ten choices. A segment goes on Segment #1 only. A shift is a Frag. Day with 24 selected and AM/PM left blank.</p>
+        <div class="table-wrap">
+          <table>
+            <caption class="visually-hidden">Vacation request rounds</caption>
+            <thead><tr><th scope="col">Round</th>${Array.from({ length: 10 }, (_, i) => `<th scope="col">Choice ${i + 1}</th>`).join("")}</tr></thead>
+            <tbody>
+              ${roundRows(plan.picks)}
+            </tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+    <section class="pane ${pane === "ah" ? "active" : ""}" id="pane-ah">
+      <article class="card">
+        <h2>${state.profile.platoon}-shift Assign-Hire order</h2>
+        <p class="help">Most preferred to work is 1. Least preferred is 18. NSS Related asks you to rank all 18. You are assigned two. Between-shift codes come first because those days do not build a home block.</p>
+        <div class="stack">
+          ${ranking.map((item) => `
+            <article class="code-row">
+              <div class="code-no">${item.rank}</div>
+              <div>
+                <div class="code-name">${item.code}</div>
+                <p class="reason">${esc(item.reason)}</p>
+              </div>
+            </article>`).join("")}
+        </div>
+      </article>
+    </section>
+    <section class="pane ${pane === "holidays" ? "active" : ""}" id="pane-holidays">
+      <article class="card">
+        <h2>2027 holidays for ${state.profile.platoon} shift</h2>
+        <p class="help">“Off” means that date is already your platoon’s day off, and the code is the Assign-Hire code for it. “Work” means it is a regular shift.</p>
+        <div class="stack">
+          ${holidays.map((row) => `
+            <article class="hol-row">
+              <div>
+                <strong>${esc(row.holiday.name)}</strong>
+                <div class="help" style="margin:0">${row.weekday}, ${friendly(row.holiday.date)}</div>
+              </div>
+              <div class="${row.works ? "on" : "off"}">${row.works ? "Work" : `Off ${row.code}`}</div>
+            </article>`).join("")}
+        </div>
+        <p class="help">A segment that includes Thanksgiving, Christmas Eve, or Christmas needs a work guarantor, and so does a single vacation day on New Year’s Day, Easter, July 4, Thanksgiving, Christmas Eve, or Christmas. This planner does not find a guarantor for you.</p>
+        <p class="help">B segment 1 and A segment 41 are printed in Special Order No. 2 as a single in-year shift (1/2/2027 and 12/30). The planner uses the full 13-day range so all three shifts stay with the segment.</p>
+      </article>
+    </section>`;
+}
+
+function roundRows(picks: PlanPick[]): string {
+  const cells = nssTable(picks);
+  let html = "";
+  for (let round = 1; round <= 6; round += 1) {
+    html += `<tr><th scope="row">Round ${round}</th>`;
+    for (let choice = 1; choice <= 10; choice += 1) {
+      const cell = cells.find((item) => item.round === round && item.choice === choice);
+      const pick = cell?.pick;
+      html += pick
+        ? `<td><strong>${esc(pick.line)}</strong><br>${esc(pick.entry)}</td>`
+        : `<td class="blank-cell">—</td>`;
+    }
+    html += `</tr>`;
+  }
+  return html;
+}
+
+function ensureComputed(state: AppState): { plan: PlanResult; ranking: RankedCode[] } {
+  const key = JSON.stringify({ profile: state.profile, targets: state.targets, rules: state.rules });
+  if (cache && cacheKey === key) return cache;
+  const plan = buildPlan({
+    platoon: state.profile.platoon,
+    budget: state.profile.vacationDays,
+    targets: state.targets,
+    rules: state.rules,
+    flights: flightsOf(state.profile),
+  });
+  const ranking = rankCodes({
+    platoon: state.profile.platoon,
+    vacationShifts: plan.primary.flatMap((pick) => pick.shifts),
+    segments: plan.primary.flatMap((pick) => (pick.segment ? [pick.segment] : [])),
+    targets: state.targets,
+    commuter: state.rules.commuterHomeModel,
+    flights: flightsOf(state.profile),
+    considerHolidays: state.rules.considerHolidays,
+  });
+  cache = { plan, ranking };
+  cacheKey = key;
+  return cache;
+}
+
+function onClick(event: Event): void {
+  const target = (event.target as HTMLElement).closest<HTMLElement>("[data-action]");
+  if (!target) return;
+  const action = target.dataset.action;
+  const root = document.getElementById("app");
+  if (!root) return;
+  if (action === "tab" || action === "jump") {
+    tab = (target.dataset.tab as Tab) || "profile";
+    render(root);
+    return;
+  }
+  if (action === "pane") {
+    pane = target.dataset.value as GuidePane;
+    render(root);
+    return;
+  }
+  if (action === "platoon") {
+    const platoon = target.dataset.value as Platoon;
+    update((draft) => { draft.profile.platoon = platoon; });
+    render(root);
+    return;
+  }
+  if (action === "travel") {
+    const travel = target.dataset.value === "commuter" ? "commuter" : "local";
+    update((draft) => {
+      draft.profile.travel = travel;
+      if (travel === "commuter") {
+        draft.rules.commuterHomeModel = true;
+        draft.rules.betweenShiftTakesSegment = true;
+        draft.rules.preferShiftTiedToBreak = true;
+        draft.profile.flyOutMorning = true;
+        draft.profile.lateFlightBack = true;
+      } else {
+        draft.rules.commuterHomeModel = false;
+        draft.rules.betweenShiftTakesSegment = false;
+      }
+    });
+    render(root);
+    return;
+  }
+  if (action === "days") {
+    const delta = Number(target.dataset.value);
+    update((draft) => { draft.profile.vacationDays = clamp(draft.profile.vacationDays + delta, 0, 96); });
+    render(root);
+    return;
+  }
+  if (action === "mark") {
+    markMode = target.dataset.value as MarkMode;
+    keepScroll = true;
+    render(root);
+    return;
+  }
+  if (action === "month") {
+    shiftMonth(Number(target.dataset.value));
+    keepScroll = true;
+    render(root);
+    return;
+  }
+  if (action === "day") {
+    const date = target.dataset.date!;
+    focusedDay = date;
+    keepScroll = true;
+    applyMark(date);
+    render(root);
+    return;
+  }
+  if (action === "remove") {
+    const date = target.dataset.date!;
+    update((draft) => { draft.targets = draft.targets.filter((item) => item.date !== date); });
+    render(root);
+    return;
+  }
+  if (action === "example") {
+    loadExample();
+    message = "Loaded the anonymized C-shift example. No name is stored.";
+    tab = "plan";
+    render(root);
+    return;
+  }
+  if (action === "export") {
+    download("lafd-2027-plan.json", exportPayload());
+    message = "Exported. The file has your platoon, days, and marked dates only.";
+    render(root);
+    return;
+  }
+  if (action === "import-text") {
+    const box = root.querySelector<HTMLTextAreaElement>("[data-field=schedule]");
+    ingest(box?.value ?? "");
+    render(root);
+    return;
+  }
+  if (action === "print") {
+    window.print();
+  }
+}
+
+function onChange(event: Event): void {
+  const input = event.target as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+  const field = input.dataset.field;
+  const root = document.getElementById("app");
+  if (!field || !root) return;
+  if (field === "rank") {
+    update((draft) => { draft.profile.rank = input.value; });
+    return;
+  }
+  if (field === "days") {
+    update((draft) => { draft.profile.vacationDays = clamp(Number(input.value), 0, 96); });
+    render(root);
+    return;
+  }
+  if (field === "seniority") {
+    update((draft) => {
+      const value = input.value.trim();
+      draft.profile.seniority = value ? clamp(Number(value), 1, 9999) : null;
+    });
+    return;
+  }
+  if (field === "flyOutMorning" || field === "lateFlightBack") {
+    const checked = (input as HTMLInputElement).checked;
+    update((draft) => { draft.profile[field] = checked; });
+    render(root);
+    return;
+  }
+  if (field === "preferShiftTiedToBreak" || field === "betweenShiftTakesSegment" || field === "considerHolidays" || field === "commuterHomeModel") {
+    const checked = (input as HTMLInputElement).checked;
+    update((draft) => { draft.rules[field] = checked; });
+    render(root);
+    return;
+  }
+  if (field === "import-json" || field === "schedule-file") {
+    const file = (input as HTMLInputElement).files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = String(reader.result ?? "");
+      if (field === "import-json") {
+        try {
+          message = importPayload(text);
+          tab = "plan";
+        } catch (error) {
+          message = error instanceof Error ? error.message : "Could not import that file.";
+        }
+      } else ingest(text);
+      render(root);
+    };
+    reader.readAsText(file);
+  }
+}
+
+function onKey(event: KeyboardEvent): void {
+  const target = event.target as HTMLElement;
+  if (!target.dataset.date || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
+  event.preventDefault();
+  const step = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : event.key === "ArrowUp" ? -7 : 7;
+  const next = shiftIso(target.dataset.date, step);
+  if (!next.startsWith("2027")) return;
+  const root = document.getElementById("app");
+  if (!root) return;
+  focusedDay = next;
+  keepScroll = true;
+  update((draft) => { draft.month = next.slice(0, 7); });
+  render(root);
+  root.querySelector<HTMLButtonElement>(`[data-date="${next}"]`)?.focus();
+}
+
+function applyMark(date: string): void {
+  update((draft) => {
+    const index = draft.targets.findIndex((item) => item.date === date);
+    const existing = index >= 0 ? draft.targets[index] : undefined;
+    if (markMode === "clear") {
+      if (index >= 0) draft.targets.splice(index, 1);
+      return;
+    }
+    const next: Target = existing
+      ? { ...existing }
+      : { date, kind: "nice", tag: "other", weight: NICE_WEIGHT, label: "Nice-to-have" };
+    if (markMode === "must") {
+      next.kind = "must";
+      next.weight = Math.max(next.weight, MUST_WEIGHT);
+      if (next.tag === "home") next.label = "Must-have home game";
+      else if (next.tag === "away") next.label = "Must-have away game";
+      else if (!existing) next.label = "Must-have";
+    } else {
+      next.kind = "nice";
+      next.weight = next.tag === "home" ? HOME_WEIGHT : next.tag === "away" ? AWAY_WEIGHT : NICE_WEIGHT;
+      if (!existing) next.label = "Nice-to-have";
+    }
+    if (index >= 0) draft.targets[index] = next;
+    else draft.targets.push(next);
+    draft.targets.sort((a, b) => a.date.localeCompare(b.date));
+  });
+}
+
+function ingest(text: string): void {
+  const events = parseSchedule(text);
+  if (!events.length) {
+    message = "No 2027 dates found. Use a column named date, or a first column of dates.";
+    return;
+  }
+  let added = 0;
+  update((draft) => {
+    const have = new Set(draft.targets.map((item) => item.date));
+    for (const event of events) {
+      if (have.has(event.date)) continue;
+      const home = event.home === true;
+      const away = event.home === false;
+      draft.targets.push({
+        date: event.date,
+        kind: "nice",
+        tag: home ? "home" : away ? "away" : "other",
+        weight: home ? HOME_WEIGHT : away ? AWAY_WEIGHT : NICE_WEIGHT,
+        label: home ? `Home: ${event.opponent}` : away ? `Away: ${event.opponent}` : event.opponent,
+      });
+      have.add(event.date);
+      added += 1;
+    }
+    draft.targets.sort((a, b) => a.date.localeCompare(b.date));
+  });
+  message = added ? `Added ${added} date${added === 1 ? "" : "s"}.` : "Those dates were already marked.";
+}
+
+function shiftMonth(delta: number): void {
+  update((draft) => {
+    const [year, month] = draft.month.split("-").map(Number);
+    const date = new Date(year, month - 1 + delta, 1);
+    if (date.getFullYear() !== 2027) return;
+    draft.month = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+    focusedDay = `${draft.month}-01`;
+  });
+}
+
+function monthCells(year: number, month: number): Array<string | null> {
+  const first = new Date(year, month - 1, 1).getDay();
+  const count = new Date(year, month, 0).getDate();
+  const cells: Array<string | null> = Array.from({ length: first }, () => null);
+  for (let day = 1; day <= count; day += 1) {
+    cells.push(`${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`);
+  }
+  while (cells.length % 7 !== 0) cells.push(null);
+  return cells;
+}
+
+function shiftIso(iso: string, days: number): string {
+  const [year, month, day] = iso.split("-").map(Number);
+  const date = new Date(year, month - 1, day + days);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min;
+  return Math.max(min, Math.min(max, Math.round(value)));
+}
+
+function download(filename: string, text: string): void {
+  const blob = new Blob([text], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+function esc(value: string): string {
+  return value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] ?? char);
+}
+
+export function resetViewForTests(): void {
+  tab = "profile";
+  replaceState(getState());
+}
