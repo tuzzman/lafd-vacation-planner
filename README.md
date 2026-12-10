@@ -2,7 +2,7 @@
 
 An unofficial, phone-friendly planner for Los Angeles Fire Department platoon-duty members choosing **2027 vacation segments** and ranking the **18 Coded Assign-Hire codes** for their shift.
 
-It runs entirely in the browser. There is no account, no server, and no analytics. Plans stay in `localStorage` on the device. You can export or import a JSON file when you want a copy.
+It runs entirely in the browser. There is no account, no server, and no analytics. Plans stay in `localStorage` on the device. Export JSON downloads a backup of that setup. Import JSON loads the file and replaces what is currently in the planner. Clearing browser data, using a private window, or switching devices starts you over.
 
 **This is not an LAFD system and not NSS.** Segment numbers, the FLSA cycle, and holiday patterns are planning aids derived from the 2027 Special Order and coded Assign-Hire materials. Confirm every choice against the official Special Orders and the Network Staffing System before you submit.
 

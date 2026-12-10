@@ -52,7 +52,7 @@ export function importPayload(text: string): string {
   state = sanitize({ ...defaultState(), profile: data.profile, targets: data.targets, rules: data.rules });
   persist();
   emit();
-  return "Plan imported on this device.";
+  return "Imported. This replaced what was in the planner on this device.";
 }
 
 function emit(): void {

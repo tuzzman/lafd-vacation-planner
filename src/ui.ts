@@ -5,6 +5,7 @@ import { nssTable } from "./domain/nss";
 import { rankCodes, type RankedCode } from "./domain/rank";
 import { CSV_TEMPLATE, parseDates } from "./domain/schedule";
 import { planningHolidays } from "./domain/holidays";
+import { hasPlannerContents, IMPORT_REPLACE_CONFIRM, JSON_BACKUP_INTRO, JSON_BACKUP_POINTS } from "./domain/jsonHelp";
 import { flightsOf, RANKS, type AppState, type Priority, type Target } from "./domain/types";
 import { exportPayload, getState, importPayload, loadExample, replaceState, update } from "./state";
 
@@ -162,9 +163,16 @@ function profileView(state: AppState): string {
       <label class="check"><input data-key="field:commuterHomeModel" data-field="commuterHomeModel" type="checkbox" ${rules.commuterHomeModel ? "checked" : ""} /><span>Commuter home model<small>Only breaks of 3 or more off days count as covered.</small></span></label>
       <div class="stack" style="margin-top:0.8rem">
         <button class="primary" type="button" data-key="example" data-action="example">Load the anonymized C-shift example</button>
-        <button class="ghost" type="button" data-key="export" data-action="export">Export plan JSON</button>
-        <label class="ghost" style="display:block;text-align:center;padding:0.7rem">Import plan JSON
-          <input class="visually-hidden" data-field="import-json" type="file" accept="application/json,.json" />
+        <details class="json-help">
+          <summary>What is Export / Import JSON?</summary>
+          <p>${esc(JSON_BACKUP_INTRO)}</p>
+          <ul>
+            ${JSON_BACKUP_POINTS.map((point) => `<li>${esc(point)}</li>`).join("")}
+          </ul>
+        </details>
+        <button class="ghost" type="button" data-key="export" data-action="export">Export JSON</button>
+        <label class="ghost" style="display:block;text-align:center;padding:0.7rem">Import JSON
+          <input class="visually-hidden" data-key="field:import-json" data-field="import-json" type="file" accept="application/json,.json" />
         </label>
       </div>
     </article>
@@ -529,7 +537,7 @@ function onClick(event: Event): void {
   }
   if (action === "export") {
     download("lafd-2027-plan.json", exportPayload());
-    message = "Exported. The file has your platoon, days, and marked dates only.";
+    message = "Exported. That file is a backup of your setup. Keep it somewhere safe.";
     render(root);
     return;
   }
@@ -595,12 +603,17 @@ function onChange(event: Event): void {
       const text = String(reader.result ?? "");
       if (field === "import-json") {
         try {
+          if (hasPlannerContents(getState()) && !window.confirm(IMPORT_REPLACE_CONFIRM)) {
+            input.value = "";
+            return;
+          }
           message = importPayload(text);
           tab = "plan";
           render(root, { preserveScroll: false, focusKey: "tab:plan" });
           return;
         } catch (error) {
           message = error instanceof Error ? error.message : "Could not import that file.";
+          input.value = "";
         }
       } else ingest(text);
       render(root);
