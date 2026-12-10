@@ -20,21 +20,53 @@ let message = "";
 let focusedDay = "2027-02-16";
 let cacheKey = "";
 let cache: { plan: PlanResult; ranking: RankedCode[] } | null = null;
-let keepScroll = false;
+let renderToken = 0;
 
 export function mount(root: HTMLElement): void {
   root.addEventListener("click", onClick);
   root.addEventListener("change", onChange);
   root.addEventListener("keydown", onKey);
-  render(root);
+  render(root, { preserveScroll: false, focusKey: null });
 }
 
-function render(root: HTMLElement): void {
-  const y = keepScroll ? window.scrollY : 0;
-  keepScroll = false;
-  const state = getState();
-  root.innerHTML = shell(state);
-  window.scrollTo(0, y);
+/**
+ * The view is one HTML string, so a selection replaces the DOM. Scroll and
+ * focus are put back unless the user actually changed screens. Restoring
+ * again on the next frames beats mobile browsers that reset scroll after the
+ * click.
+ */
+function render(root: HTMLElement, options?: { preserveScroll?: boolean; focusKey?: string | null }): void {
+  const preserveScroll = options?.preserveScroll ?? true;
+  const y = preserveScroll ? window.scrollY : 0;
+  const focusKey = options && "focusKey" in options ? options.focusKey ?? null : currentFocusKey();
+  const token = ++renderToken;
+  root.innerHTML = shell(getState());
+  const apply = () => {
+    if (token !== renderToken) return;
+    window.scrollTo(0, y);
+    if (focusKey) {
+      const next = root.querySelector<HTMLElement>(`[data-key="${cssEscape(focusKey)}"]`);
+      if (next && document.activeElement !== next) next.focus({ preventScroll: true });
+    }
+    window.scrollTo(0, y);
+  };
+  apply();
+  requestAnimationFrame(() => {
+    apply();
+    requestAnimationFrame(apply);
+  });
+  setTimeout(apply, 0);
+}
+
+function currentFocusKey(): string | null {
+  const active = document.activeElement;
+  if (!(active instanceof HTMLElement)) return null;
+  return active.dataset.key ?? null;
+}
+
+function cssEscape(value: string): string {
+  if (typeof CSS !== "undefined" && typeof CSS.escape === "function") return CSS.escape(value);
+  return value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 }
 
 function shell(state: AppState): string {
@@ -48,7 +80,7 @@ function shell(state: AppState): string {
           <h1>LAFD 2027 Vacation &amp; AH Planner</h1>
           <p class="sub">Platoon duty · vacation segments and Assign-Hire codes</p>
         </div>
-        <button class="pill" data-platoon="${state.profile.platoon}" data-action="jump" data-tab="profile" type="button">
+        <button class="pill" data-key="jump:profile" data-platoon="${state.profile.platoon}" data-action="jump" data-tab="profile" type="button">
           ${state.profile.platoon} shift
         </button>
       </header>
@@ -71,7 +103,7 @@ function shell(state: AppState): string {
 }
 
 function navButton(id: Tab, label: string): string {
-  return `<button type="button" data-action="tab" data-tab="${id}" ${tab === id ? 'aria-current="page"' : ""}>${label}</button>`;
+  return `<button type="button" data-key="tab:${id}" data-action="tab" data-tab="${id}" ${tab === id ? 'aria-current="page"' : ""}>${label}</button>`;
 }
 
 function profileView(state: AppState): string {
@@ -85,52 +117,52 @@ function profileView(state: AppState): string {
         <legend>Platoon</legend>
         <div class="segmented" role="radiogroup" aria-label="Platoon">
           ${(["A", "B", "C"] as const).map((platoon) => `
-            <button type="button" class="choice" data-platoon="${platoon}" data-action="platoon" data-value="${platoon}" aria-pressed="${profile.platoon === platoon}">${platoon} shift</button>
+            <button type="button" class="choice" data-key="platoon:${platoon}" data-platoon="${platoon}" data-action="platoon" data-value="${platoon}" aria-pressed="${profile.platoon === platoon}">${platoon} shift</button>
           `).join("")}
         </div>
       </fieldset>
       <label class="field">
         <span>Rank</span>
-        <select data-field="rank">
+        <select data-key="field:rank" data-field="rank">
           ${RANKS.map((rank) => `<option ${rank === profile.rank ? "selected" : ""}>${esc(rank)}</option>`).join("")}
         </select>
       </label>
       <div class="field">
         <span id="days-label">Vacation days</span>
         <div class="stepper">
-          <button type="button" data-action="days" data-value="-1" aria-label="Fewer vacation days">−</button>
-          <input id="days" aria-labelledby="days-label" data-field="days" type="number" min="0" max="96" inputmode="numeric" value="${profile.vacationDays}" />
-          <button type="button" data-action="days" data-value="1" aria-label="More vacation days">+</button>
+          <button type="button" data-key="days:-1" data-action="days" data-value="-1" aria-label="Fewer vacation days">−</button>
+          <input id="days" aria-labelledby="days-label" data-key="field:days" data-field="days" type="number" min="0" max="96" inputmode="numeric" value="${profile.vacationDays}" />
+          <button type="button" data-key="days:1" data-action="days" data-value="1" aria-label="More vacation days">+</button>
         </div>
         <p class="help">Counted in 12-hour days. One 24-hour shift costs 2. One segment (three shifts) costs 6.</p>
       </div>
       <label class="field">
         <span>Seniority position in rank <span class="tag">optional</span></span>
-        <input data-field="seniority" type="number" min="1" inputmode="numeric" placeholder="Leave blank" value="${profile.seniority ?? ""}" />
+        <input data-key="field:seniority" data-field="seniority" type="number" min="1" inputmode="numeric" placeholder="Leave blank" value="${profile.seniority ?? ""}" />
         <p class="help">Used only as a reminder. The 10% vacation quota is per rank at the battalion, and this planner cannot see who else picked the same segment.</p>
       </label>
       <fieldset class="field">
         <legend>Travel</legend>
         <div class="segmented">
-          <button type="button" data-action="travel" data-value="local" aria-pressed="${profile.travel === "local"}">Local</button>
-          <button type="button" data-action="travel" data-value="commuter" aria-pressed="${profile.travel === "commuter"}">Commuter</button>
+          <button type="button" data-key="travel:local" data-action="travel" data-value="local" aria-pressed="${profile.travel === "local"}">Local</button>
+          <button type="button" data-key="travel:commuter" data-action="travel" data-value="commuter" aria-pressed="${profile.travel === "commuter"}">Commuter</button>
         </div>
         <p class="help">${profile.travel === "commuter"
           ? "Out of state. A day counts as home only inside a break of 3 or more off days."
           : "Any day you are off counts, including a single day between shifts."}</p>
       </fieldset>
       <div class="${profile.travel === "commuter" ? "" : "visually-hidden"}">
-        <label class="check"><input data-field="flyOutMorning" type="checkbox" ${profile.flyOutMorning ? "checked" : ""} /><span>Fly out the morning after a shift<small>The first day of a long break counts as home.</small></span></label>
-        <label class="check"><input data-field="lateFlightBack" type="checkbox" ${profile.lateFlightBack ? "checked" : ""} /><span>Late flight back the night before the next shift<small>The last day of a long break counts as home.</small></span></label>
+        <label class="check"><input data-key="field:flyOutMorning" data-field="flyOutMorning" type="checkbox" ${profile.flyOutMorning ? "checked" : ""} /><span>Fly out the morning after a shift<small>The first day of a long break counts as home.</small></span></label>
+        <label class="check"><input data-key="field:lateFlightBack" data-field="lateFlightBack" type="checkbox" ${profile.lateFlightBack ? "checked" : ""} /><span>Late flight back the night before the next shift<small>The last day of a long break counts as home.</small></span></label>
       </div>
       <h3>How the plan chooses</h3>
-      <label class="check"><input data-field="preferShiftTiedToBreak" type="checkbox" ${rules.preferShiftTiedToBreak ? "checked" : ""} /><span>Prefer single shifts tied to a 4-day break<small>A Need on the middle shift takes the whole segment instead of an isolated day.</small></span></label>
-      <label class="check"><input data-field="betweenShiftTakesSegment" type="checkbox" ${rules.betweenShiftTakesSegment ? "checked" : ""} /><span>Need on a between-shift day takes the segment<small>That single off day is not a long enough break until the shifts around it are off too.</small></span></label>
-      <label class="check"><input data-field="considerHolidays" type="checkbox" ${rules.considerHolidays ? "checked" : ""} /><span>Factor in 2027 holidays<small>Worked holidays are light extras. Holiday off-days sink to the bottom of the Assign-Hire list.</small></span></label>
-      <label class="check"><input data-field="commuterHomeModel" type="checkbox" ${rules.commuterHomeModel ? "checked" : ""} /><span>Commuter home model<small>Only breaks of 3 or more off days count as covered.</small></span></label>
+      <label class="check"><input data-key="field:preferShiftTiedToBreak" data-field="preferShiftTiedToBreak" type="checkbox" ${rules.preferShiftTiedToBreak ? "checked" : ""} /><span>Prefer single shifts tied to a 4-day break<small>A Need on the middle shift takes the whole segment instead of an isolated day.</small></span></label>
+      <label class="check"><input data-key="field:betweenShiftTakesSegment" data-field="betweenShiftTakesSegment" type="checkbox" ${rules.betweenShiftTakesSegment ? "checked" : ""} /><span>Need on a between-shift day takes the segment<small>That single off day is not a long enough break until the shifts around it are off too.</small></span></label>
+      <label class="check"><input data-key="field:considerHolidays" data-field="considerHolidays" type="checkbox" ${rules.considerHolidays ? "checked" : ""} /><span>Factor in 2027 holidays<small>Worked holidays are light extras. Holiday off-days sink to the bottom of the Assign-Hire list.</small></span></label>
+      <label class="check"><input data-key="field:commuterHomeModel" data-field="commuterHomeModel" type="checkbox" ${rules.commuterHomeModel ? "checked" : ""} /><span>Commuter home model<small>Only breaks of 3 or more off days count as covered.</small></span></label>
       <div class="stack" style="margin-top:0.8rem">
-        <button class="primary" type="button" data-action="example">Load the anonymized C-shift example</button>
-        <button class="ghost" type="button" data-action="export">Export plan JSON</button>
+        <button class="primary" type="button" data-key="example" data-action="example">Load the anonymized C-shift example</button>
+        <button class="ghost" type="button" data-key="export" data-action="export">Export plan JSON</button>
         <label class="ghost" style="display:block;text-align:center;padding:0.7rem">Import plan JSON
           <input class="visually-hidden" data-field="import-json" type="file" accept="application/json,.json" />
         </label>
@@ -151,15 +183,15 @@ function datesView(state: AppState): string {
   return `
     <article class="card">
       <div class="cal-head">
-        <button class="icon-btn" type="button" data-action="month" data-value="-1" aria-label="Previous month">‹</button>
+        <button class="icon-btn" type="button" data-key="month:-1" data-action="month" data-value="-1" aria-label="Previous month">‹</button>
         <h2>${monthName(month - 1)} ${year}</h2>
-        <button class="icon-btn" type="button" data-action="month" data-value="1" aria-label="Next month">›</button>
+        <button class="icon-btn" type="button" data-key="month:1" data-action="month" data-value="1" aria-label="Next month">›</button>
       </div>
       <p class="help">${platoon} shift work days are shaded. Tap a day to mark it. Off days show that day’s Assign-Hire code.</p>
       <div class="mode" role="radiogroup" aria-label="How a tap marks a day">
-        <button type="button" data-action="mark" data-value="need" aria-pressed="${markMode === "need"}">Need</button>
-        <button type="button" data-action="mark" data-value="want" aria-pressed="${markMode === "want"}">Want</button>
-        <button type="button" data-action="mark" data-value="clear" aria-pressed="${markMode === "clear"}">Clear</button>
+        <button type="button" data-key="mark:need" data-action="mark" data-value="need" aria-pressed="${markMode === "need"}">Need</button>
+        <button type="button" data-key="mark:want" data-action="mark" data-value="want" aria-pressed="${markMode === "want"}">Want</button>
+        <button type="button" data-key="mark:clear" data-action="mark" data-value="clear" aria-pressed="${markMode === "clear"}">Clear</button>
       </div>
       <div class="dow" aria-hidden="true">${["S", "M", "T", "W", "T", "F", "S"].map((d) => `<span>${d}</span>`).join("")}</div>
       <div class="grid" role="grid" aria-label="${monthName(month - 1)} ${year}">
@@ -183,11 +215,11 @@ function datesView(state: AppState): string {
             <li>
               <div class="row">
                 <strong>${friendlyShort(target.date)}</strong>
-                <button class="text-btn" type="button" data-action="priority" data-date="${target.date}" data-value="${target.priority === "need" ? "want" : "need"}" aria-label="Change ${friendly(target.date)} to ${target.priority === "need" ? "Want" : "Need"}">${target.priority === "need" ? "Need" : "Want"}</button>
-                <button class="text-btn" type="button" data-action="remove" data-date="${target.date}">Remove</button>
+                <button class="text-btn" type="button" data-key="priority:${target.date}" data-action="priority" data-date="${target.date}" data-value="${target.priority === "need" ? "want" : "need"}" aria-label="Change ${friendly(target.date)} to ${target.priority === "need" ? "Want" : "Need"}">${target.priority === "need" ? "Need" : "Want"}</button>
+                <button class="text-btn" type="button" data-key="remove:${target.date}" data-action="remove" data-date="${target.date}">Remove</button>
               </div>
               <label class="visually-hidden" for="label-${target.date}">Label for ${friendly(target.date)}</label>
-              <input id="label-${target.date}" data-field="label" data-date="${target.date}" value="${esc(target.label)}" />
+              <input id="label-${target.date}" data-key="label:${target.date}" data-field="label" data-date="${target.date}" value="${esc(target.label)}" />
             </li>`).join("")}
         </ul>`}
     </article>
@@ -197,17 +229,17 @@ function datesView(state: AppState): string {
       <fieldset class="field">
         <legend>Default priority for this import</legend>
         <div class="segmented">
-          <button type="button" data-action="import-priority" data-value="need" aria-pressed="${importPriority === "need"}">Need</button>
-          <button type="button" data-action="import-priority" data-value="want" aria-pressed="${importPriority === "want"}">Want</button>
+          <button type="button" data-key="import-priority:need" data-action="import-priority" data-value="need" aria-pressed="${importPriority === "need"}">Need</button>
+          <button type="button" data-key="import-priority:want" data-action="import-priority" data-value="want" aria-pressed="${importPriority === "want"}">Want</button>
         </div>
       </fieldset>
-      <label class="field"><span>Paste dates, CSV, ICS, or a table</span><textarea data-field="schedule" placeholder="2/16/2027 Family event&#10;2027-04-20 Wedding&#10;Feb 16"></textarea></label>
+      <label class="field"><span>Paste dates, CSV, ICS, or a table</span><textarea data-key="field:schedule" data-field="schedule" placeholder="2/16/2027 Family event&#10;2027-04-20 Wedding&#10;Feb 16"></textarea></label>
       <div class="row">
-        <button class="primary" type="button" data-action="import-text">Add these dates</button>
+        <button class="primary" type="button" data-key="import-text" data-action="import-text">Add these dates</button>
         <label class="ghost">Choose a file
           <input class="visually-hidden" data-field="schedule-file" type="file" accept=".csv,.ics,.ical,.html,.htm,.txt,text/calendar,text/csv,text/html,text/plain" />
         </label>
-        <button class="ghost" type="button" data-action="template">CSV template</button>
+        <button class="ghost" type="button" data-key="template" data-action="template">CSV template</button>
       </div>
       ${message ? `<p class="msg" role="status">${esc(message)}</p>` : ""}
     </article>`;
@@ -218,7 +250,7 @@ function dayButton(iso: string, platoon: Platoon, target: Target | undefined): s
   const code = ahCode(platoon, iso);
   const mark = target ? (target.priority === "need" ? "marked-must" : "marked-nice") : "";
   const label = `${weekdayName(iso)} ${friendly(iso)}. ${work ? `${platoon} works` : `Off, code ${code}`}${target ? `. ${target.label}` : ""}`;
-  return `<button type="button" class="day ${work ? `work-${platoon}` : "off-day"} ${mark}" role="gridcell" data-action="day" data-date="${iso}" aria-label="${esc(label)}" aria-pressed="${target ? "true" : "false"}">
+  return `<button type="button" class="day ${work ? `work-${platoon}` : "off-day"} ${mark}" role="gridcell" data-key="day:${iso}" data-action="day" data-date="${iso}" aria-label="${esc(label)}" aria-pressed="${target ? "true" : "false"}">
     <span class="num">${Number(iso.slice(8))}</span>
     <span class="meta">${work ? "Work" : esc(code ?? "")}</span>
     ${target ? `<span class="flag"></span>` : ""}
@@ -294,7 +326,7 @@ function guideView(state: AppState, plan: PlanResult, ranking: RankedCode[]): st
       <h2>One-page card</h2>
       <p class="help">${esc(state.profile.rank)} · ${state.profile.platoon} shift · ${state.profile.vacationDays} days · ${state.profile.travel}. Unofficial. Check Special Orders and NSS.</p>
       <div class="no-print row">
-        <button class="primary" type="button" data-action="print">Print this guide</button>
+        <button class="primary" type="button" data-key="print" data-action="print">Print this guide</button>
       </div>
       <ol class="chips" style="margin-top:0.8rem">
         ${plan.picks.map((pick) => `<li><div><strong>${pick.kind === "segment" ? `Segment ${pick.segment}` : friendly(pick.shifts[0])}</strong><div class="entry">${esc(pick.line)} → ${esc(pick.entry)}</div></div><span class="tag">${pick.role}</span></li>`).join("")}
@@ -302,9 +334,9 @@ function guideView(state: AppState, plan: PlanResult, ranking: RankedCode[]): st
       <p class="help">Round k, choice 1 is master-list item k. If every earlier choice is open, rounds 1–6 award the first six lines. Later lines are substitutes. Leave Segment #2 blank.</p>
     </article>
     <div class="tabs no-print" role="tablist" aria-label="Guide sections">
-      <button type="button" data-action="pane" data-value="nss" aria-pressed="${pane === "nss"}">NSS form</button>
-      <button type="button" data-action="pane" data-value="ah" aria-pressed="${pane === "ah"}">AH codes</button>
-      <button type="button" data-action="pane" data-value="holidays" aria-pressed="${pane === "holidays"}">Holidays</button>
+      <button type="button" data-key="pane:nss" data-action="pane" data-value="nss" aria-pressed="${pane === "nss"}">NSS form</button>
+      <button type="button" data-key="pane:ah" data-action="pane" data-value="ah" aria-pressed="${pane === "ah"}">AH codes</button>
+      <button type="button" data-key="pane:holidays" data-action="pane" data-value="holidays" aria-pressed="${pane === "holidays"}">Holidays</button>
     </div>
     <section class="pane ${pane === "nss" ? "active" : ""}" id="pane-nss">
       <article class="card">
@@ -405,8 +437,10 @@ function onClick(event: Event): void {
   const root = document.getElementById("app");
   if (!root) return;
   if (action === "tab" || action === "jump") {
-    tab = (target.dataset.tab as Tab) || "profile";
-    render(root);
+    const next = (target.dataset.tab as Tab) || "profile";
+    const changed = next !== tab;
+    tab = next;
+    render(root, { preserveScroll: !changed, focusKey: `tab:${next}` });
     return;
   }
   if (action === "pane") {
@@ -446,34 +480,29 @@ function onClick(event: Event): void {
   }
   if (action === "mark") {
     markMode = target.dataset.value as MarkMode;
-    keepScroll = true;
     render(root);
     return;
   }
   if (action === "month") {
     shiftMonth(Number(target.dataset.value));
-    keepScroll = true;
     render(root);
     return;
   }
   if (action === "day") {
     const date = target.dataset.date!;
     focusedDay = date;
-    keepScroll = true;
     applyMark(date);
     render(root);
     return;
   }
   if (action === "import-priority") {
     importPriority = target.dataset.value === "want" ? "want" : "need";
-    keepScroll = true;
     render(root);
     return;
   }
   if (action === "priority") {
     const date = target.dataset.date!;
     const priority: Priority = target.dataset.value === "want" ? "want" : "need";
-    keepScroll = true;
     update((draft) => {
       const item = draft.targets.find((entry) => entry.date === date);
       if (item) item.priority = priority;
@@ -495,7 +524,7 @@ function onClick(event: Event): void {
     loadExample();
     message = "Loaded the anonymized C-shift example. No name is stored.";
     tab = "plan";
-    render(root);
+    render(root, { preserveScroll: false, focusKey: "tab:plan" });
     return;
   }
   if (action === "export") {
@@ -522,6 +551,7 @@ function onChange(event: Event): void {
   if (!field || !root) return;
   if (field === "rank") {
     update((draft) => { draft.profile.rank = input.value; });
+    render(root);
     return;
   }
   if (field === "days") {
@@ -567,6 +597,8 @@ function onChange(event: Event): void {
         try {
           message = importPayload(text);
           tab = "plan";
+          render(root, { preserveScroll: false, focusKey: "tab:plan" });
+          return;
         } catch (error) {
           message = error instanceof Error ? error.message : "Could not import that file.";
         }
@@ -587,10 +619,8 @@ function onKey(event: KeyboardEvent): void {
   const root = document.getElementById("app");
   if (!root) return;
   focusedDay = next;
-  keepScroll = true;
   update((draft) => { draft.month = next.slice(0, 7); });
-  render(root);
-  root.querySelector<HTMLButtonElement>(`[data-date="${next}"]`)?.focus();
+  render(root, { preserveScroll: true, focusKey: `day:${next}` });
 }
 
 function applyMark(date: string): void {
