@@ -18,7 +18,7 @@ It runs entirely in the browser. There is no account, no server, and no analytic
    - The 2027 holiday table for your platoon.
    - A print stylesheet for a one-page card.
 
-An anonymized C-shift example (Apparatus Operator, 24 days, commuter) is built in. It has no name.
+An anonymized C-shift example (Apparatus Operator, 24 days, commuter) is built in. It has no name. Loading it saves your current plan on this device and shows a banner. Exit example puts your plan back. Edits made in the example are discarded.
 
 ## Local development
 
