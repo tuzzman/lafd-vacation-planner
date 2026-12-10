@@ -104,4 +104,54 @@ describe("scroll and focus survive a selection", () => {
       await page.close();
     }
   }, 30000);
+
+  it.skipIf(!chrome)("changes a select once and does not focus it again", async () => {
+    const page = await browser!.newPage({ viewport: { width: 390, height: 844 } });
+    await page.goto(base, { waitUntil: "networkidle" });
+    await page.evaluate(() => localStorage.clear());
+    await page.reload({ waitUntil: "networkidle" });
+    await page.evaluate(() => window.scrollTo(0, 280));
+
+    const result = await page.evaluate(async () => {
+      let selectFocus = 0;
+      const original = HTMLElement.prototype.focus;
+      HTMLElement.prototype.focus = function (this: HTMLElement, ...args: Parameters<HTMLElement["focus"]>) {
+        if (this instanceof HTMLSelectElement) selectFocus += 1;
+        return original.apply(this, args);
+      };
+      let renders = 0;
+      const root = document.getElementById("app");
+      if (!root) throw new Error("missing app");
+      const observer = new MutationObserver(() => { renders += 1; });
+      observer.observe(root, { childList: true });
+      const select = root.querySelector<HTMLSelectElement>("[data-key='field:rank']");
+      if (!select) throw new Error("missing rank select");
+      const before = window.scrollY;
+      select.value = "Firefighter/Paramedic";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+      await new Promise((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => window.setTimeout(resolve, 40)));
+      });
+      const after = root.querySelector<HTMLSelectElement>("[data-key='field:rank']");
+      observer.disconnect();
+      HTMLElement.prototype.focus = original;
+      return {
+        selectFocus,
+        renders,
+        value: after?.value ?? "",
+        activeIsSelect: document.activeElement instanceof HTMLSelectElement,
+        scroll: window.scrollY,
+        before,
+      };
+    });
+
+    expect(result.selectFocus).toBe(0);
+    expect(result.renders).toBe(1);
+    expect(result.value).toBe("Firefighter/Paramedic");
+    expect(result.activeIsSelect).toBe(false);
+    expect(result.before).toBeGreaterThan(80);
+    expect(Math.abs(result.scroll - result.before)).toBeLessThan(5);
+    await page.close();
+  }, 30000);
 });
