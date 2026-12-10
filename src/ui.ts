@@ -26,6 +26,7 @@ let renderToken = 0;
 
 export function mount(root: HTMLElement): void {
   root.addEventListener("click", onClick);
+  // Selects use change only. An input listener as well would render twice and reopen the iOS menu.
   root.addEventListener("change", onChange);
   root.addEventListener("keydown", onKey);
   render(root, { preserveScroll: false, focusKey: null });
@@ -35,20 +36,26 @@ export function mount(root: HTMLElement): void {
  * The view is one HTML string, so a selection replaces the DOM. Scroll and
  * focus are put back unless the user actually changed screens. Restoring
  * again on the next frames beats mobile browsers that reset scroll after the
- * click.
+ * click. A select, date, or time control is never focused: on iOS Safari that
+ * opens the native menu again.
  */
 function render(root: HTMLElement, options?: { preserveScroll?: boolean; focusKey?: string | null }): void {
   const preserveScroll = options?.preserveScroll ?? true;
   const y = preserveScroll ? window.scrollY : 0;
   const focusKey = options && "focusKey" in options ? options.focusKey ?? null : currentFocusKey();
   const token = ++renderToken;
+  const picker = detachNativePicker(root);
   root.innerHTML = shell(getState());
+  if (picker?.dataset.key) {
+    const fresh = root.querySelector(`[data-key="${cssEscape(picker.dataset.key)}"]`);
+    fresh?.replaceWith(picker);
+  }
   const apply = () => {
     if (token !== renderToken) return;
     window.scrollTo(0, y);
     if (focusKey) {
       const next = root.querySelector<HTMLElement>(`[data-key="${cssEscape(focusKey)}"]`);
-      if (next && document.activeElement !== next) next.focus({ preventScroll: true });
+      if (next && document.activeElement !== next && !opensNativePicker(next)) next.focus({ preventScroll: true });
     }
     window.scrollTo(0, y);
   };
@@ -58,6 +65,34 @@ function render(root: HTMLElement, options?: { preserveScroll?: boolean; focusKe
     requestAnimationFrame(apply);
   });
   setTimeout(apply, 0);
+}
+
+/** Select, date, and time open a system menu. Focusing one on iOS opens it again. */
+function opensNativePicker(element: HTMLElement): boolean {
+  if (element instanceof HTMLSelectElement) return true;
+  if (element instanceof HTMLInputElement) return /^(date|time|datetime-local|month|week)$/.test(element.type);
+  return false;
+}
+
+function detachNativePicker(root: HTMLElement): HTMLElement | null {
+  const active = document.activeElement;
+  if (!(active instanceof HTMLElement) || !root.contains(active) || !opensNativePicker(active) || !active.dataset.key) return null;
+  active.remove();
+  return active;
+}
+
+let pickerRenderQueued = false;
+
+/** One render after the native menu has closed. A second change in the same turn does not schedule another. */
+function renderAfterNativePicker(root: HTMLElement): void {
+  if (pickerRenderQueued) return;
+  pickerRenderQueued = true;
+  const active = document.activeElement;
+  if (active instanceof HTMLElement && opensNativePicker(active)) active.blur();
+  window.setTimeout(() => {
+    pickerRenderQueued = false;
+    render(root, { preserveScroll: true, focusKey: null });
+  }, 0);
 }
 
 function currentFocusKey(): string | null {
@@ -584,7 +619,7 @@ function onChange(event: Event): void {
   if (!field || !root) return;
   if (field === "rank") {
     update((draft) => { draft.profile.rank = input.value; });
-    render(root);
+    renderAfterNativePicker(root);
     return;
   }
   if (field === "days") {
