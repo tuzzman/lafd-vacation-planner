@@ -3,6 +3,8 @@ import { exampleState } from "./domain/example";
 import { defaultState, RANKS, type AppState, type Profile, type Rules, type Target, type Travel } from "./domain/types";
 
 const KEY = "lafd-2027-planner-v1";
+const OWN_KEY = "lafd-2027-own-plan-v1";
+const EXAMPLE_FLAG = "lafd-2027-example-mode-v1";
 
 type Listener = () => void;
 
@@ -30,11 +32,69 @@ export function replaceState(next: AppState): void {
   emit();
 }
 
+export function isExampleMode(): boolean {
+  return readKey(EXAMPLE_FLAG) === "1";
+}
+
 export function loadExample(): void {
+  if (!isExampleMode()) {
+    writeKey(OWN_KEY, JSON.stringify(state));
+    writeKey(EXAMPLE_FLAG, "1");
+  }
   const example = exampleState();
   state = { ...example, month: example.month };
   persist();
   emit();
+}
+
+/** Restores the plan saved before example mode. A fresh visitor returns to the empty default. */
+export function exitExample(): void {
+  let next = defaultState();
+  const raw = readKey(OWN_KEY);
+  if (raw) {
+    try {
+      next = sanitize(JSON.parse(raw));
+    } catch {
+      next = defaultState();
+    }
+  }
+  removeKey(OWN_KEY);
+  removeKey(EXAMPLE_FLAG);
+  state = next;
+  persist();
+  emit();
+}
+
+/** Re-read the saved plan. Used to check that example mode survives a reload. */
+export function reloadFromStorage(): void {
+  state = load();
+  emit();
+}
+
+/** Erases every planner key in this browser, including an example-mode snapshot, and starts fresh. */
+export function clearAllData(): void {
+  try {
+    const keys: string[] = [];
+    for (let index = 0; index < localStorage.length; index += 1) {
+      const key = localStorage.key(index);
+      if (key?.startsWith("lafd-2027-")) keys.push(key);
+    }
+    for (const key of keys) localStorage.removeItem(key);
+  } catch {
+    removeKey(KEY);
+    removeKey(OWN_KEY);
+    removeKey(EXAMPLE_FLAG);
+  }
+  state = defaultState();
+  persist();
+  emit();
+}
+
+/** Cancel leaves storage untouched. Confirm wipes it. */
+export function confirmClearAll(confirmed: boolean): boolean {
+  if (!confirmed) return false;
+  clearAllData();
+  return true;
 }
 
 export function exportPayload(): string {
@@ -50,6 +110,8 @@ export function importPayload(text: string): string {
     throw new Error("That file is not a planner export.");
   }
   state = sanitize({ ...defaultState(), profile: data.profile, targets: data.targets, rules: data.rules });
+  removeKey(OWN_KEY);
+  removeKey(EXAMPLE_FLAG);
   persist();
   emit();
   return "Imported. This replaced what was in the planner on this device.";
@@ -60,16 +122,40 @@ function emit(): void {
 }
 
 function persist(): void {
-  localStorage.setItem(KEY, JSON.stringify(state));
+  writeKey(KEY, JSON.stringify(state));
 }
 
 function load(): AppState {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readKey(KEY);
     if (!raw) return defaultState();
     return sanitize(JSON.parse(raw));
   } catch {
     return defaultState();
+  }
+}
+
+function readKey(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeKey(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    /* Private mode can block storage. The in-memory plan still works for this visit. */
+  }
+}
+
+function removeKey(key: string): void {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    /* Same as writeKey: ignore a blocked store. */
   }
 }
 

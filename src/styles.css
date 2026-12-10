@@ -62,6 +62,24 @@ h1 { font-family: var(--serif); font-size: 1.7rem; line-height: 1.05; margin: 0.
   border-radius: 14px; padding: 0.75rem 0.9rem; font-size: 0.92rem; line-height: 1.4;
 }
 .banner strong { font-weight: 750; }
+.example-banner {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  margin: 0 1rem 0.75rem;
+  background: #fffbeb;
+  border: 1px solid #f59e0b;
+  color: #78350f;
+  border-radius: 14px;
+  padding: 0.75rem 0.9rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  align-items: center;
+  justify-content: space-between;
+}
+.example-banner p { margin: 0; flex: 1 1 16rem; font-size: 0.95rem; line-height: 1.4; }
+.example-banner button { flex: 0 0 auto; }
 
 main { padding: 0 1rem; }
 .card {
@@ -111,6 +129,16 @@ textarea { min-height: 7rem; resize: vertical; }
 .primary { background: var(--crimson); color: white; }
 .primary:hover { background: var(--crimson-dark); }
 .ghost, .text-btn { background: white; border: 1px solid var(--line); }
+.danger {
+  background: white;
+  color: #9f1239;
+  border: 1px solid #9f1239;
+  border-radius: 12px;
+  min-height: 44px;
+  padding: 0.7rem 0.95rem;
+  font-weight: 700;
+}
+.danger:hover { background: #fff1f2; }
 .stack { display: flex; flex-direction: column; gap: 0.5rem; }
 .json-help {
   background: #faf7f2;

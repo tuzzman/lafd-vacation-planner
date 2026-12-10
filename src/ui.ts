@@ -5,9 +5,9 @@ import { nssTable } from "./domain/nss";
 import { rankCodes, type RankedCode } from "./domain/rank";
 import { CSV_TEMPLATE, parseDates } from "./domain/schedule";
 import { planningHolidays } from "./domain/holidays";
-import { hasPlannerContents, IMPORT_REPLACE_CONFIRM, JSON_BACKUP_INTRO, JSON_BACKUP_POINTS } from "./domain/jsonHelp";
+import { CLEAR_ALL_CONFIRM, hasPlannerContents, IMPORT_REPLACE_CONFIRM, JSON_BACKUP_INTRO, JSON_BACKUP_POINTS } from "./domain/jsonHelp";
 import { flightsOf, RANKS, type AppState, type Priority, type Target } from "./domain/types";
-import { exportPayload, getState, importPayload, loadExample, replaceState, update } from "./state";
+import { confirmClearAll, exitExample, exportPayload, getState, importPayload, isExampleMode, loadExample, replaceState, update } from "./state";
 
 type Tab = "profile" | "dates" | "plan" | "guide";
 type GuidePane = "nss" | "ah" | "holidays";
@@ -88,6 +88,11 @@ function shell(state: AppState): string {
       <p class="banner" role="note">
         <strong>Not an LAFD system.</strong> This is an unofficial planning aid. Verify every segment, frag day, and Assign-Hire code against the official Special Orders and NSS before you submit. Rules and dates can change.
       </p>
+      ${isExampleMode() ? `
+      <div class="example-banner" role="status">
+        <p>You're viewing the anonymized C-shift example. Changes here won't affect your own plan. Edits are discarded when you exit. Export JSON downloads this example, not your own plan.</p>
+        <button class="primary" type="button" data-key="exit-example" data-action="exit-example">Exit example</button>
+      </div>` : ""}
       <main id="main">
         <section class="tab ${tab === "profile" ? "active" : ""}" data-panel="profile">${profileView(state)}</section>
         <section class="tab ${tab === "dates" ? "active" : ""}" data-panel="dates">${datesView(state)}</section>
@@ -174,6 +179,7 @@ function profileView(state: AppState): string {
         <label class="ghost" style="display:block;text-align:center;padding:0.7rem">Import JSON
           <input class="visually-hidden" data-key="field:import-json" data-field="import-json" type="file" accept="application/json,.json" />
         </label>
+        <button class="danger" type="button" data-key="clear-all" data-action="clear-all">Clear all data</button>
       </div>
     </article>
     <article class="card">
@@ -530,14 +536,29 @@ function onClick(event: Event): void {
   }
   if (action === "example") {
     loadExample();
-    message = "Loaded the anonymized C-shift example. No name is stored.";
+    message = "Loaded the anonymized C-shift example. No name is stored. Exit example to return to your own plan.";
     tab = "plan";
     render(root, { preserveScroll: false, focusKey: "tab:plan" });
     return;
   }
+  if (action === "exit-example") {
+    exitExample();
+    message = "Back to your own plan.";
+    render(root, { preserveScroll: true, focusKey: "example" });
+    return;
+  }
+  if (action === "clear-all") {
+    if (!confirmClearAll(window.confirm(CLEAR_ALL_CONFIRM))) return;
+    message = "Cleared. This browser is back to a fresh planner.";
+    tab = "profile";
+    render(root, { preserveScroll: false, focusKey: "clear-all" });
+    return;
+  }
   if (action === "export") {
     download("lafd-2027-plan.json", exportPayload());
-    message = "Exported. That file is a backup of your setup. Keep it somewhere safe.";
+    message = isExampleMode()
+      ? "Exported the example. This file is not your own plan."
+      : "Exported. That file is a backup of your setup. Keep it somewhere safe.";
     render(root);
     return;
   }
@@ -603,7 +624,11 @@ function onChange(event: Event): void {
       const text = String(reader.result ?? "");
       if (field === "import-json") {
         try {
-          if (hasPlannerContents(getState()) && !window.confirm(IMPORT_REPLACE_CONFIRM)) {
+          const replacingExample = isExampleMode();
+          const confirmText = replacingExample
+            ? "Import JSON replaces everything, leaves the example, and discards the saved copy of your own plan. Continue?"
+            : IMPORT_REPLACE_CONFIRM;
+          if ((replacingExample || hasPlannerContents(getState())) && !window.confirm(confirmText)) {
             input.value = "";
             return;
           }

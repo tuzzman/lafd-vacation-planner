@@ -28,3 +28,6 @@ export const JSON_BACKUP_POINTS = [
 
 export const IMPORT_REPLACE_CONFIRM =
   "Import JSON replaces the profile, dates, and rules currently in this planner. Continue?";
+
+export const CLEAR_ALL_CONFIRM =
+  "This permanently erases everything in this browser: your profile, Need and Want dates, plan, Assign-Hire ranking, and any saved copy of your own plan from example mode. Export a JSON backup first if you want to keep it. Continue?";
