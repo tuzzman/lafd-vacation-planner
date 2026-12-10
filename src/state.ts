@@ -39,15 +39,15 @@ export function loadExample(): void {
 
 export function exportPayload(): string {
   const { profile, targets, rules } = state;
-  return JSON.stringify({ version: 1, profile, targets, rules }, null, 2);
+  return JSON.stringify({ version: 2, profile, targets, rules }, null, 2);
 }
 
 export function importPayload(text: string): string {
   const raw = JSON.parse(text) as unknown;
   if (!raw || typeof raw !== "object") throw new Error("That file is not a planner export.");
   const data = raw as { version?: number; profile?: Profile; targets?: Target[]; rules?: Rules };
-  if (data.version !== 1 || !data.profile || !data.targets || !data.rules) {
-    throw new Error("That file is not a version 1 planner export.");
+  if ((data.version !== 1 && data.version !== 2) || !data.profile || !data.targets || !data.rules) {
+    throw new Error("That file is not a planner export.");
   }
   state = sanitize({ ...defaultState(), profile: data.profile, targets: data.targets, rules: data.rules });
   persist();
@@ -112,21 +112,25 @@ function sanitizeRules(raw: Rules | undefined, base: Rules): Rules {
   };
 }
 
+function cleanLabel(label: string, priority: "need" | "want"): string {
+  const stock = /^(must-have|nice-to-have|must-have home game|must-have away game|home game|away game|need|want)$/i;
+  const trimmed = label.trim();
+  if (!trimmed || stock.test(trimmed)) return priority === "need" ? "Need" : "Want";
+  return trimmed.slice(0, 80);
+}
+
 function sanitizeTargets(raw: Target[] | undefined): Target[] {
   if (!Array.isArray(raw)) return [];
   const byDate = new Map<string, Target>();
   for (const item of raw) {
-    if (!item || typeof item.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(item.date)) continue;
-    if (!item.date.startsWith("2027")) continue;
-    const kind = item.kind === "must" ? "must" : "nice";
-    const tag = item.tag === "home" || item.tag === "away" ? item.tag : "other";
-    const weight = Number(item.weight);
-    byDate.set(item.date, {
-      date: item.date,
-      kind,
-      tag,
-      weight: Number.isFinite(weight) ? Math.max(1, Math.min(500, Math.round(weight))) : kind === "must" ? 100 : 5,
-      label: String(item.label || "Target").slice(0, 80),
+    const legacy = item as Target & { kind?: string };
+    if (!legacy || typeof legacy.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(legacy.date)) continue;
+    if (!legacy.date.startsWith("2027")) continue;
+    const priority = legacy.priority === "need" || legacy.kind === "must" ? "need" : "want";
+    byDate.set(legacy.date, {
+      date: legacy.date,
+      priority,
+      label: cleanLabel(String(legacy.label || ""), priority),
     });
   }
   return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));

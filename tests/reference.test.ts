@@ -4,7 +4,6 @@ import { flightsOf } from "../src/domain/types";
 import { buildPlan } from "../src/domain/optimize";
 import { nssTable } from "../src/domain/nss";
 import { rankCodes } from "../src/domain/rank";
-import { parseSchedule } from "../src/domain/schedule";
 
 describe("reference C-shift case", () => {
   const state = exampleState();
@@ -34,14 +33,12 @@ describe("reference C-shift case", () => {
     }
   });
 
-  it("covers every home game and 14 of the 16 games", () => {
-    expect(plan.homeGames).toEqual({ covered: 7, total: 7 });
-    expect(plan.awayGames).toEqual({ covered: 7, total: 9 });
-    const games = plan.coverage.filter((row) => row.tag === "home" || row.tag === "away");
-    expect(games.filter((row) => row.covered)).toHaveLength(14);
-    expect(games.filter((row) => !row.covered).map((row) => row.date).sort()).toEqual(["2027-02-26", "2027-03-09"]);
-    const musts = plan.coverage.filter((row) => row.kind === "must");
-    expect(musts.every((row) => row.covered)).toBe(true);
+  it("covers every Need before the leftover Wants", () => {
+    expect(plan.needs).toEqual({ covered: 11, total: 11 });
+    expect(plan.wants).toEqual({ covered: 7, total: 9 });
+    expect(plan.uncovered.map((row) => row.date).sort()).toEqual(["2027-02-26", "2027-03-09"]);
+    expect(plan.uncovered.every((row) => row.priority === "want")).toBe(true);
+    expect(plan.notes.some((note) => note.includes("Needs covered 11/11, Wants covered 7/9"))).toBe(true);
   });
 
   it("lays the master list into NSS rounds, round k starting at item k", () => {
@@ -72,35 +69,19 @@ describe("reference C-shift case", () => {
     });
     expect(ranking.map((item) => item.code)).toHaveLength(18);
     expect(new Set(ranking.map((item) => item.code)).size).toBe(18);
-    // Between-shift prefix matches the reference list. The low-damage middle
-    // (C9, C15, C18, C16, C6, C11) is not the handwritten order
-    // (C15, C16, C11, C18, C6, C9). The tail from C12 matches.
     expect(ranking.slice(0, 6).map((item) => item.code)).toEqual(["C13", "C14", "C2", "C1", "C7", "C8"]);
     expect(ranking.slice(0, 6).every((item) => item.between)).toBe(true);
     expect(ranking[0].reason.toLowerCase()).toContain("between-shift");
-    // C3 Labor Day, C4 Christmas Eve, C5 Christmas are the codes this plan least wants.
     expect(ranking.map((item) => item.code)).toEqual([
       "C13", "C14", "C2", "C1", "C7", "C8",
-      "C9", "C15", "C18", "C16", "C6", "C11", "C12", "C10", "C17",
+      "C9", "C15", "C18", "C16", "C6", "C11", "C10", "C12", "C17",
       "C3", "C4", "C5",
     ]);
     expect(ranking.every((item) => item.reason.length > 40)).toBe(true);
+    const prose = ranking.map((item) => item.reason).join("\n");
+    expect(prose).not.toMatch(/must-have|nice-to-have/i);
     expect(ranking.slice(-3).map((item) => item.code)).toEqual(["C3", "C4", "C5"]);
     expect(ranking.at(-1)?.reason).toMatch(/Christmas/);
-  });
-});
-
-describe("schedule import", () => {
-  it("reads a csv and an html table and tags home and away", () => {
-    const csv = parseSchedule("date,opponent,location\n1/8/2027,Rivals,Home\n1/14/2027,@ Rivals,Away Arena\n");
-    expect(csv).toEqual([
-      { date: "2027-01-08", opponent: "Rivals", location: "Home", home: true },
-      { date: "2027-01-14", opponent: "@ Rivals", location: "Away Arena", home: false },
-    ]);
-    const html = parseSchedule(`<table><tr><th>Date</th><th>Opponent</th><th>Site</th></tr>
-      <tr><td>Feb 16, 2027</td><td>vs Neighbors</td><td>Home</td></tr></table>`);
-    expect(html[0].date).toBe("2027-02-16");
-    expect(html[0].home).toBe(true);
   });
 });
 

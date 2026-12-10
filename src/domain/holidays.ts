@@ -65,7 +65,7 @@ export function holidayOn(iso: string): Holiday | null {
   return HOLIDAYS_2027.find((holiday) => holiday.date === iso) ?? null;
 }
 
-/** Holidays the platoon works, offered as low-weight nice-to-haves when the holiday rule is on. */
+/** Holidays the platoon works. They are light extras and never replace a Need or a Want. */
 export function workedPlanningHolidays(platoon: Platoon): PlatoonHoliday[] {
   return planningHolidays(platoon).filter((item) => item.works);
 }

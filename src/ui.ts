@@ -3,18 +3,19 @@ import { friendly, friendlyShort, monthName, weekdayName, weekdayShort } from ".
 import { buildPlan, type PlanPick, type PlanResult } from "./domain/optimize";
 import { nssTable } from "./domain/nss";
 import { rankCodes, type RankedCode } from "./domain/rank";
-import { parseSchedule } from "./domain/schedule";
+import { CSV_TEMPLATE, parseDates } from "./domain/schedule";
 import { planningHolidays } from "./domain/holidays";
-import { AWAY_WEIGHT, flightsOf, HOME_WEIGHT, MUST_WEIGHT, NICE_WEIGHT, RANKS, type AppState, type Target } from "./domain/types";
+import { flightsOf, RANKS, type AppState, type Priority, type Target } from "./domain/types";
 import { exportPayload, getState, importPayload, loadExample, replaceState, update } from "./state";
 
 type Tab = "profile" | "dates" | "plan" | "guide";
 type GuidePane = "nss" | "ah" | "holidays";
-type MarkMode = "nice" | "must" | "clear";
+type MarkMode = "need" | "want" | "clear";
 
 let tab: Tab = "profile";
 let pane: GuidePane = "nss";
-let markMode: MarkMode = "nice";
+let markMode: MarkMode = "need";
+let importPriority: Priority = "need";
 let message = "";
 let focusedDay = "2027-02-16";
 let cacheKey = "";
@@ -123,8 +124,8 @@ function profileView(state: AppState): string {
         <label class="check"><input data-field="lateFlightBack" type="checkbox" ${profile.lateFlightBack ? "checked" : ""} /><span>Late flight back the night before the next shift<small>The last day of a long break counts as home.</small></span></label>
       </div>
       <h3>How the plan chooses</h3>
-      <label class="check"><input data-field="preferShiftTiedToBreak" type="checkbox" ${rules.preferShiftTiedToBreak ? "checked" : ""} /><span>Prefer single shifts tied to a 4-day break<small>A must-have on the middle shift takes the whole segment instead of an isolated day.</small></span></label>
-      <label class="check"><input data-field="betweenShiftTakesSegment" type="checkbox" ${rules.betweenShiftTakesSegment ? "checked" : ""} /><span>Must-have on a between-shift day takes the segment<small>That single off day is not a home block until the shifts around it are off too.</small></span></label>
+      <label class="check"><input data-field="preferShiftTiedToBreak" type="checkbox" ${rules.preferShiftTiedToBreak ? "checked" : ""} /><span>Prefer single shifts tied to a 4-day break<small>A Need on the middle shift takes the whole segment instead of an isolated day.</small></span></label>
+      <label class="check"><input data-field="betweenShiftTakesSegment" type="checkbox" ${rules.betweenShiftTakesSegment ? "checked" : ""} /><span>Need on a between-shift day takes the segment<small>That single off day is not a long enough break until the shifts around it are off too.</small></span></label>
       <label class="check"><input data-field="considerHolidays" type="checkbox" ${rules.considerHolidays ? "checked" : ""} /><span>Factor in 2027 holidays<small>Worked holidays are light extras. Holiday off-days sink to the bottom of the Assign-Hire list.</small></span></label>
       <label class="check"><input data-field="commuterHomeModel" type="checkbox" ${rules.commuterHomeModel ? "checked" : ""} /><span>Commuter home model<small>Only breaks of 3 or more off days count as covered.</small></span></label>
       <div class="stack" style="margin-top:0.8rem">
@@ -156,8 +157,8 @@ function datesView(state: AppState): string {
       </div>
       <p class="help">${platoon} shift work days are shaded. Tap a day to mark it. Off days show that day’s Assign-Hire code.</p>
       <div class="mode" role="radiogroup" aria-label="How a tap marks a day">
-        <button type="button" data-action="mark" data-value="nice" aria-pressed="${markMode === "nice"}">Nice-to-have</button>
-        <button type="button" data-action="mark" data-value="must" aria-pressed="${markMode === "must"}">Must-have</button>
+        <button type="button" data-action="mark" data-value="need" aria-pressed="${markMode === "need"}">Need</button>
+        <button type="button" data-action="mark" data-value="want" aria-pressed="${markMode === "want"}">Want</button>
         <button type="button" data-action="mark" data-value="clear" aria-pressed="${markMode === "clear"}">Clear</button>
       </div>
       <div class="dow" aria-hidden="true">${["S", "M", "T", "W", "T", "F", "S"].map((d) => `<span>${d}</span>`).join("")}</div>
@@ -166,8 +167,8 @@ function datesView(state: AppState): string {
       </div>
       <ul class="legend">
         <li><i class="swatch ${platoon.toLowerCase()}"></i> ${platoon} works</li>
-        <li><i class="swatch must"></i> Must-have</li>
-        <li><i class="swatch nice"></i> Nice-to-have</li>
+        <li><i class="swatch must"></i> Need</li>
+        <li><i class="swatch nice"></i> Want</li>
       </ul>
       <div class="detail" aria-live="polite">
         <strong>${weekdayName(focusedDay)}, ${friendly(focusedDay)}</strong>
@@ -176,27 +177,37 @@ function datesView(state: AppState): string {
     </article>
     <article class="card">
       <h2>Marked dates</h2>
-      ${state.targets.length === 0 ? `<p class="help">None yet. Mark a few must-haves, or import a schedule.</p>` : `
+      ${state.targets.length === 0 ? `<p class="help">None yet. Tap a day, or import a list.</p>` : `
         <ul class="chips">
           ${state.targets.map((target) => `
             <li>
-              <div>
-                <strong>${friendlyShort(target.date)}</strong> ${esc(target.label)}
-                <div class="tag ${target.kind === "must" ? "must" : target.tag}">${target.kind === "must" ? "Must" : esc(target.tag)}</div>
+              <div class="row">
+                <strong>${friendlyShort(target.date)}</strong>
+                <button class="text-btn" type="button" data-action="priority" data-date="${target.date}" data-value="${target.priority === "need" ? "want" : "need"}" aria-label="Change ${friendly(target.date)} to ${target.priority === "need" ? "Want" : "Need"}">${target.priority === "need" ? "Need" : "Want"}</button>
+                <button class="text-btn" type="button" data-action="remove" data-date="${target.date}">Remove</button>
               </div>
-              <button class="text-btn" type="button" data-action="remove" data-date="${target.date}">Remove</button>
+              <label class="visually-hidden" for="label-${target.date}">Label for ${friendly(target.date)}</label>
+              <input id="label-${target.date}" data-field="label" data-date="${target.date}" value="${esc(target.label)}" />
             </li>`).join("")}
         </ul>`}
     </article>
     <article class="card">
-      <h2>Import a schedule</h2>
-      <p class="help">CSV or an HTML table with a date and, if you have them, opponent and location. Home, away, “vs”, and “@” set the weight. Dates outside 2027 are skipped.</p>
-      <label class="field"><span>Paste CSV or HTML</span><textarea data-field="schedule" placeholder="date,opponent,location&#10;1/8/2027,Home opener,Home"></textarea></label>
+      <h2>Import dates</h2>
+      <p class="help">Paste a CSV, one date per line, an .ics calendar, or an HTML table. A line can be 2/16/2027, 2027-02-16, or Feb 16. Dates outside 2027 are skipped. A file priority of Need or Want overrides the default below.</p>
+      <fieldset class="field">
+        <legend>Default priority for this import</legend>
+        <div class="segmented">
+          <button type="button" data-action="import-priority" data-value="need" aria-pressed="${importPriority === "need"}">Need</button>
+          <button type="button" data-action="import-priority" data-value="want" aria-pressed="${importPriority === "want"}">Want</button>
+        </div>
+      </fieldset>
+      <label class="field"><span>Paste dates, CSV, ICS, or a table</span><textarea data-field="schedule" placeholder="2/16/2027 Family event&#10;2027-04-20 Wedding&#10;Feb 16"></textarea></label>
       <div class="row">
         <button class="primary" type="button" data-action="import-text">Add these dates</button>
         <label class="ghost">Choose a file
-          <input class="visually-hidden" data-field="schedule-file" type="file" accept=".csv,.html,.htm,text/csv,text/html,text/plain" />
+          <input class="visually-hidden" data-field="schedule-file" type="file" accept=".csv,.ics,.ical,.html,.htm,.txt,text/calendar,text/csv,text/html,text/plain" />
         </label>
+        <button class="ghost" type="button" data-action="template">CSV template</button>
       </div>
       ${message ? `<p class="msg" role="status">${esc(message)}</p>` : ""}
     </article>`;
@@ -205,7 +216,7 @@ function datesView(state: AppState): string {
 function dayButton(iso: string, platoon: Platoon, target: Target | undefined): string {
   const work = isWorkday(platoon, iso);
   const code = ahCode(platoon, iso);
-  const mark = target ? (target.kind === "must" ? "marked-must" : "marked-nice") : "";
+  const mark = target ? (target.priority === "need" ? "marked-must" : "marked-nice") : "";
   const label = `${weekdayName(iso)} ${friendly(iso)}. ${work ? `${platoon} works` : `Off, code ${code}`}${target ? `. ${target.label}` : ""}`;
   return `<button type="button" class="day ${work ? `work-${platoon}` : "off-day"} ${mark}" role="gridcell" data-action="day" data-date="${iso}" aria-label="${esc(label)}" aria-pressed="${target ? "true" : "false"}">
     <span class="num">${Number(iso.slice(8))}</span>
@@ -226,16 +237,14 @@ function dayDetail(platoon: Platoon, iso: string, target: Target | undefined): s
 }
 
 function planView(state: AppState, plan: PlanResult): string {
-  const games = plan.coverage.filter((row) => row.tag === "home" || row.tag === "away");
-  const gamesCovered = games.filter((row) => row.covered).length;
   return `
     <article class="card">
       <h2>Your ${state.profile.vacationDays}-day plan</h2>
-      <p class="help">${state.profile.platoon} shift · ${state.profile.rank} · ${state.profile.travel === "commuter" ? "commuter" : "local"}. Change the rules on Profile and this rebuilds.</p>
+      <p class="help">${state.profile.platoon} shift · ${state.profile.rank} · ${state.profile.travel === "commuter" ? "commuter" : "local"}. Needs are covered before any Want. Change the rules on Profile and this rebuilds.</p>
       <div class="stats">
         <div class="stat"><b>${plan.daysUsed}/${plan.budget}</b><span>days in the plan</span></div>
-        <div class="stat"><b>${plan.homeGames.covered}/${plan.homeGames.total}</b><span>home games</span></div>
-        <div class="stat"><b>${gamesCovered}/${games.length}</b><span>all games</span></div>
+        <div class="stat"><b>${plan.needs.covered}/${plan.needs.total}</b><span>Needs covered</span></div>
+        <div class="stat"><b>${plan.wants.covered}/${plan.wants.total}</b><span>Wants covered</span></div>
       </div>
       <div class="stack">
         ${plan.primary.map((pick, index) => pickCard(pick, index + 1, state)).join("")}
@@ -247,11 +256,12 @@ function planView(state: AppState, plan: PlanResult): string {
     <article class="card">
       <h2>Coverage</h2>
       <ul class="chips">
-        ${plan.coverage.filter((row) => row.weight > 1 || row.kind === "must").map((row) => `
+        ${plan.coverage.map((row) => `
           <li>
             <div><strong>${friendlyShort(row.date)}</strong> ${esc(row.label)}${row.natural ? " · already off" : ""}</div>
-            <span class="tag ${row.covered ? "home" : "must"}">${row.covered ? "Covered" : "Open"}</span>
+            <span class="tag ${row.covered ? "want" : "must"}">${row.covered ? "Covered" : "Open"} · ${row.priority === "need" ? "Need" : "Want"}</span>
           </li>`).join("")}
+        ${plan.uncovered.length ? `<p class="help">Still open: ${plan.uncovered.map((row) => `${friendlyShort(row.date)} (${row.priority === "need" ? "Need" : "Want"})`).join(", ")}.</p>` : `<p class="help">Every marked date is covered.</p>`}
       </ul>
     </article>`;
 }
@@ -264,7 +274,7 @@ function pickCard(pick: PlanPick, index: number, state: AppState): string {
   const range = pick.kind === "segment" ? `${friendlyShort(pick.segmentStart!)}–${friendlyShort(pick.segmentEnd!)} · ` : "";
   const covers = pick.covers.length
     ? pick.covers.map((date) => `${friendlyShort(date)} ${labels.get(date) ?? ""}`.trim()).join(", ")
-    : "No extra target. It still protects the break around a must-have.";
+    : "No extra date. It still protects the break around a Need.";
   return `
     <article class="pick ${pick.role === "backup" ? "backup" : ""}">
       <header>
@@ -319,7 +329,7 @@ function guideView(state: AppState, plan: PlanResult, ranking: RankedCode[]): st
           ${ranking.map((item) => `
             <article class="code-row">
               <div class="code-no">${item.rank}</div>
-              <div>
+              <div class="code-body">
                 <div class="code-name">${item.code}</div>
                 <p class="reason">${esc(item.reason)}</p>
               </div>
@@ -454,6 +464,27 @@ function onClick(event: Event): void {
     render(root);
     return;
   }
+  if (action === "import-priority") {
+    importPriority = target.dataset.value === "want" ? "want" : "need";
+    keepScroll = true;
+    render(root);
+    return;
+  }
+  if (action === "priority") {
+    const date = target.dataset.date!;
+    const priority: Priority = target.dataset.value === "want" ? "want" : "need";
+    keepScroll = true;
+    update((draft) => {
+      const item = draft.targets.find((entry) => entry.date === date);
+      if (item) item.priority = priority;
+    });
+    render(root);
+    return;
+  }
+  if (action === "template") {
+    download("dates-template.csv", CSV_TEMPLATE, "text/csv");
+    return;
+  }
   if (action === "remove") {
     const date = target.dataset.date!;
     update((draft) => { draft.targets = draft.targets.filter((item) => item.date !== date); });
@@ -511,6 +542,15 @@ function onChange(event: Event): void {
     render(root);
     return;
   }
+  if (field === "label") {
+    const date = input.dataset.date;
+    if (!date) return;
+    update((draft) => {
+      const item = draft.targets.find((entry) => entry.date === date);
+      if (item) item.label = input.value.slice(0, 80);
+    });
+    return;
+  }
   if (field === "preferShiftTiedToBreak" || field === "betweenShiftTakesSegment" || field === "considerHolidays" || field === "commuterHomeModel") {
     const checked = (input as HTMLInputElement).checked;
     update((draft) => { draft.rules[field] = checked; });
@@ -556,25 +596,14 @@ function onKey(event: KeyboardEvent): void {
 function applyMark(date: string): void {
   update((draft) => {
     const index = draft.targets.findIndex((item) => item.date === date);
-    const existing = index >= 0 ? draft.targets[index] : undefined;
     if (markMode === "clear") {
       if (index >= 0) draft.targets.splice(index, 1);
       return;
     }
+    const existing = index >= 0 ? draft.targets[index] : undefined;
     const next: Target = existing
-      ? { ...existing }
-      : { date, kind: "nice", tag: "other", weight: NICE_WEIGHT, label: "Nice-to-have" };
-    if (markMode === "must") {
-      next.kind = "must";
-      next.weight = Math.max(next.weight, MUST_WEIGHT);
-      if (next.tag === "home") next.label = "Must-have home game";
-      else if (next.tag === "away") next.label = "Must-have away game";
-      else if (!existing) next.label = "Must-have";
-    } else {
-      next.kind = "nice";
-      next.weight = next.tag === "home" ? HOME_WEIGHT : next.tag === "away" ? AWAY_WEIGHT : NICE_WEIGHT;
-      if (!existing) next.label = "Nice-to-have";
-    }
+      ? { ...existing, priority: markMode }
+      : { date, priority: markMode, label: markMode === "need" ? "Need" : "Want" };
     if (index >= 0) draft.targets[index] = next;
     else draft.targets.push(next);
     draft.targets.sort((a, b) => a.date.localeCompare(b.date));
@@ -582,9 +611,9 @@ function applyMark(date: string): void {
 }
 
 function ingest(text: string): void {
-  const events = parseSchedule(text);
+  const events = parseDates(text);
   if (!events.length) {
-    message = "No 2027 dates found. Use a column named date, or a first column of dates.";
+    message = "No 2027 dates found. Use one date per line, a CSV, or a calendar file.";
     return;
   }
   let added = 0;
@@ -592,14 +621,11 @@ function ingest(text: string): void {
     const have = new Set(draft.targets.map((item) => item.date));
     for (const event of events) {
       if (have.has(event.date)) continue;
-      const home = event.home === true;
-      const away = event.home === false;
+      const priority = event.priority ?? importPriority;
       draft.targets.push({
         date: event.date,
-        kind: "nice",
-        tag: home ? "home" : away ? "away" : "other",
-        weight: home ? HOME_WEIGHT : away ? AWAY_WEIGHT : NICE_WEIGHT,
-        label: home ? `Home: ${event.opponent}` : away ? `Away: ${event.opponent}` : event.opponent,
+        priority,
+        label: event.label || (priority === "need" ? "Need" : "Want"),
       });
       have.add(event.date);
       added += 1;
@@ -641,8 +667,8 @@ function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, Math.round(value)));
 }
 
-function download(filename: string, text: string): void {
-  const blob = new Blob([text], { type: "application/json" });
+function download(filename: string, text: string, type = "application/json"): void {
+  const blob = new Blob([text], { type });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;

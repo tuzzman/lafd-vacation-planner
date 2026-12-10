@@ -10,7 +10,7 @@ import {
 import { coveredDates, coveredWithout, type FlightOptions } from "./home";
 import { holidayOn, PLANNING_HOLIDAY_IDS, HOLIDAYS_2027 } from "./holidays";
 import { segment, segmentForBetween } from "./segments";
-import { HOLIDAY_WEIGHT, type Target } from "./types";
+import type { Target } from "./types";
 
 export interface RankedCode {
   code: string;
@@ -45,23 +45,17 @@ const PLANNING = new Set<string>(PLANNING_HOLIDAY_IDS);
  * is not itself a target date comes before its partner that is.
  *
  * The other codes are ordered by how much a live (not vacation-exempt)
- * occurrence hurts: a planning holiday, then an in-season home game or
- * must-have, then collateral damage to a home block, then a plain middle-of-break
- * split. FLSA day breaks ties.
+ * occurrence hurts: a planning holiday, then a Need, then a Want, then
+ * collateral damage to an off block, then a plain middle-of-break split.
+ * FLSA day breaks ties.
  */
 export function rankCodes(input: RankInput): RankedCode[] {
   const codes = allCodes(input.platoon);
   const exempt = exemptionDates(input.platoon, input.vacationShifts, input.segments);
-  const targets = input.targets.filter((target) => target.weight > HOLIDAY_WEIGHT || target.kind === "must");
+  const targets = input.targets;
   const targetByDate = new Map(targets.map((target) => [target.date, target]));
-  const season = seasonOf(targets);
   const base = coveredDates(input.platoon, input.vacationShifts, input.commuter, input.flights);
-  const valued = new Set(
-    [...base].filter((iso) => {
-      const target = targetByDate.get(iso);
-      return target && (target.kind === "must" || target.tag === "home" || target.tag === "away");
-    }),
-  );
+  const valued = new Set([...base].filter((iso) => targetByDate.has(iso)));
 
   const scored = codes.map((code) => {
     const occurrences = datesForCode(code);
@@ -83,7 +77,6 @@ export function rankCodes(input: RankInput): RankedCode[] {
       code,
       live,
       targetByDate,
-      season,
       valued,
       base,
       input,
@@ -131,7 +124,7 @@ function betweenReason(
   const lead = "Between-shift code: one off day between two shifts, so it does not make a home block on its own.";
   if (inside.length) {
     const numbers = [...new Set(inside.map((item) => item.segment!.number))].sort((a, b) => a - b);
-    const labels = targetHits.map((iso) => `${friendlyShort(iso)} (${targetByDate.get(iso)!.label})`);
+    const labels = targetHits.map((iso) => `${friendlyShort(iso)} (${priorityName(targetByDate.get(iso)!)})`);
     const joined = labels.length < 2 ? labels[0] ?? "" : `${labels.slice(0, -1).join(", ")} and ${labels[labels.length - 1]}`;
     const targetNote = labels.length
       ? ` ${joined} ${labels.length === 1 ? "falls" : "fall"} on this code and ${labels.length === 1 ? "is" : "are"} exempt if that pick is awarded.`
@@ -145,7 +138,6 @@ interface DamageInput {
   code: string;
   live: string[];
   targetByDate: Map<string, Target>;
-  season: { start: string; end: string } | null;
   valued: Set<string>;
   base: Set<string>;
   input: RankInput;
@@ -153,11 +145,11 @@ interface DamageInput {
 }
 
 function breakDamage(args: DamageInput): { penalty: number; reason: string } {
-  const { code, live, targetByDate, season, considerHolidays } = args;
+  const { live, targetByDate, considerHolidays } = args;
   let penalty = 0;
   let holiday: { name: string; date: string; severity: number } | null = null;
   let direct: { date: string; label: string; weight: number } | null = null;
-  let collateral: { date: string; lost: string } | null = null;
+  let collateral: { date: string; lost: string; priority: string } | null = null;
 
   for (const iso of live) {
     if (considerHolidays) {
@@ -169,24 +161,19 @@ function breakDamage(args: DamageInput): { penalty: number; reason: string } {
     }
     const target = targetByDate.get(iso);
     if (target) {
-      const inSeason = season ? iso >= season.start && iso <= season.end : false;
-      let weight = 0;
-      if (target.tag === "home" && inSeason) weight = 60;
-      else if (target.kind === "must") weight = 45;
-      else if (target.tag === "away" && inSeason) weight = 20;
-      else weight = 12;
-      if (!direct || weight > direct.weight) direct = { date: iso, label: target.label, weight };
+      const weight = target.priority === "need" ? 60 : 20;
+      if (!direct || weight > direct.weight) direct = { date: iso, label: priorityName(target), weight };
       penalty = Math.max(penalty, weight);
     }
     const lost = collateralLoss(args, iso);
     if (lost) {
-      const weight = lost.kind === "must" || lost.tag === "home" ? 35 : 18;
-      if (!collateral || weight > 30) collateral = { date: iso, lost: lost.date };
+      const weight = lost.priority === "need" ? 40 : 18;
+      if (!collateral || weight > 30) collateral = { date: iso, lost: lost.date, priority: priorityName(lost) };
       penalty = Math.max(penalty, weight);
     }
   }
 
-  const sample = live[0] ?? datesForCode(code)[0];
+  const sample = live[0] ?? datesForCode(args.code)[0];
   const index = sample ? breakIndex(args.input.platoon, sample) : null;
   const middle = index === 1 || index === 2;
   if (penalty === 0 && middle) penalty = 8;
@@ -194,7 +181,7 @@ function breakDamage(args: DamageInput): { penalty: number; reason: string } {
   const bits: string[] = [];
   if (holiday) bits.push(`Includes ${holiday.name} (${friendlyShort(holiday.date)}), which you want to keep off.`);
   if (direct) bits.push(`Lands on ${friendlyShort(direct.date)} (${direct.label}) outside a vacation exemption.`);
-  if (collateral) bits.push(`Working ${friendlyShort(collateral.date)} splits a home block and drops ${friendlyShort(collateral.lost)}.`);
+  if (collateral) bits.push(`Working ${friendlyShort(collateral.date)} splits an off block and drops ${friendlyShort(collateral.lost)} (${collateral.priority}).`);
   if (!bits.length && middle) {
     bits.push("Middle of a 4-day break. Working it cuts the break into pieces shorter than 3 days, so the home block disappears.");
   }
@@ -210,6 +197,10 @@ function breakDamage(args: DamageInput): { penalty: number; reason: string } {
   return { penalty, reason: bits.join(" ") };
 }
 
+function priorityName(target: Target): "Need" | "Want" {
+  return target.priority === "need" ? "Need" : "Want";
+}
+
 function collateralLoss(args: DamageInput, iso: string): Target | null {
   const next = coveredWithout(args.input.platoon, args.input.vacationShifts, [iso], args.input.commuter, args.input.flights);
   for (const day of args.valued) {
@@ -220,13 +211,6 @@ function collateralLoss(args: DamageInput, iso: string): Target | null {
     }
   }
   return null;
-}
-
-function seasonOf(targets: Target[]): { start: string; end: string } | null {
-  const games = targets.filter((target) => target.tag === "home" || target.tag === "away");
-  if (!games.length) return null;
-  const dates = games.map((target) => target.date).sort();
-  return { start: dates[0], end: dates[dates.length - 1] };
 }
 
 /**

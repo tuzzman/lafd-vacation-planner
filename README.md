@@ -10,8 +10,8 @@ It runs entirely in the browser. There is no account, no server, and no analytic
 
 1. **Profile.** Pick A, B, or C shift, your rank, and how many vacation days you have. Days are 12-hour days: a 24-hour shift costs 2, and a segment (three shifts) costs 6. Optional seniority position is only a reminder of the 10% quota. It is not a name or an employee id.
 2. **Travel.** Local members count any day off. Commuters (out of state) only count a day as home when it sits in a break of **3 or more** off days. “Fly out the morning after a shift” and “late flight back the night before the next shift” make the first and last days of that break count.
-3. **Dates.** The 2027 calendar shades your platoon’s work days and shows the Assign-Hire code on off days. Tap a day to mark a must-have or a nice-to-have. You can paste or upload a CSV or HTML table (`date`, opponent, location). Home, away, `vs`, and `@` set the weight.
-4. **Plan.** The planner searches segments and single shifts inside your day budget. A must-have on a between-shift day can take the whole segment. A must-have on the middle shift takes the segment too, when “prefer shifts tied to a 4-day break” is on, because that isolated day is a poor commuter block. Backups are listed after the budget is full.
+3. **Dates.** The 2027 calendar shades your platoon’s work days and shows the Assign-Hire code on off days. Tap a day and mark it **Need** (must have off) or **Want** (nice to have off). You can paste one date per line (`2/16/2027`, `2027-02-16`, `Feb 16`), a CSV (`date`, optional `label`, optional `priority`), an `.ics` calendar, or an HTML table. A downloadable CSV template is on that screen. Change any label or priority after import.
+4. **Plan.** Needs are covered first. A Need is never dropped to pick up any number of Wants. Wants fill the days that remain, then backups are listed for dates that still do not fit. A Need on a between-shift day can take the whole segment. A Need on the middle shift takes the segment too, when “prefer shifts tied to a 4-day break” is on. The summary reads like “Needs covered 11/11, Wants covered 7/9”.
 5. **Guide.**
    - An NSS-style grid: 6 rounds × 10 choices. Round *k* starts at master-list item *k*. Segments are entered on **Segment #1 only** (Segment #2 or a consecutive-segment line would link them into one all-or-nothing choice). A 24-hour shift is a **Frag. Day** with the date, **24**, and AM/PM left blank.
    - All 18 Assign-Hire codes, most preferred to work first, each with a short reason.
@@ -71,7 +71,7 @@ The site is a static `dist/` folder. Do not add a backend for this app.
 
 Special Order No. 2 prints **B segment 1** as the single token `1/2/2027` and **A segment 41** as `12/30`, not as ranges. Every other row matches the 13-day formula. Those two cells are the only 2027 shift of a segment that otherwise falls in 2026 (B1: 12/29, 12/31, and 1/2) or 2028 (A41: 12/30, 1/1, and 1/3). The planner uses the full derived range so the three shifts stay with the segment.
 
-The reference C-shift Assign-Hire order from the planning notes is reproduced for the six between-shift codes (C13, C14, C2, C1, C7, C8) and for the holiday tail (C3 Labor Day, C4 Christmas Eve, C5 Christmas). The codes in between are sorted by measured damage: a live holiday, an in-season home game, a must-have, a split home block, then an edge of a 4-day break ahead of the middle. That damage order is not identical to the handwritten middle of the reference list (see the pull request for the side-by-side).
+Assign-Hire codes are ranked from the one you most want to work to the one you least want. Between-shift codes come first. After that, a live holiday, a Need, a Want, or a split in a long break pushes a code down. The anonymized example uses family events, a wedding, and appointments. It does not use a sports schedule.
 
 ## Privacy
 
