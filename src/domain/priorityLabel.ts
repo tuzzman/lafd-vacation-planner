@@ -5,7 +5,7 @@ export function priorityPlain(priority: Priority): "[Need]" | "[Want]" {
   return priority === "need" ? "[Need]" : "[Want]";
 }
 
-/** Visual priority tag. The word is in the badge, not color alone. */
+/** Visual priority label. The word is in the text, not color alone. */
 export function priorityBadge(priority: Priority): string {
   const name = priority === "need" ? "Need" : "Want";
   return `<span class="prio prio-${priority}">${name}</span>`;
