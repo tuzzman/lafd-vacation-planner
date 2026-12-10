@@ -112,6 +112,13 @@ function sanitizeRules(raw: Rules | undefined, base: Rules): Rules {
   };
 }
 
+function cleanLabel(label: string, priority: "need" | "want"): string {
+  const stock = /^(must-have|nice-to-have|must-have home game|must-have away game|home game|away game|need|want)$/i;
+  const trimmed = label.trim();
+  if (!trimmed || stock.test(trimmed)) return priority === "need" ? "Need" : "Want";
+  return trimmed.slice(0, 80);
+}
+
 function sanitizeTargets(raw: Target[] | undefined): Target[] {
   if (!Array.isArray(raw)) return [];
   const byDate = new Map<string, Target>();
@@ -123,7 +130,7 @@ function sanitizeTargets(raw: Target[] | undefined): Target[] {
     byDate.set(legacy.date, {
       date: legacy.date,
       priority,
-      label: String(legacy.label || (priority === "need" ? "Need" : "Want")).slice(0, 80),
+      label: cleanLabel(String(legacy.label || ""), priority),
     });
   }
   return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));

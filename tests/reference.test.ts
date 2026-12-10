@@ -78,6 +78,8 @@ describe("reference C-shift case", () => {
       "C3", "C4", "C5",
     ]);
     expect(ranking.every((item) => item.reason.length > 40)).toBe(true);
+    const prose = ranking.map((item) => item.reason).join("\n");
+    expect(prose).not.toMatch(/must-have|nice-to-have/i);
     expect(ranking.slice(-3).map((item) => item.code)).toEqual(["C3", "C4", "C5"]);
     expect(ranking.at(-1)?.reason).toMatch(/Christmas/);
   });

@@ -169,10 +169,15 @@ textarea { min-height: 7rem; resize: vertical; }
 
 .tabs { display: flex; gap: 0.35rem; margin-bottom: 0.7rem; }
 .tabs button { flex: 1; }
-.code-row { align-items: flex-start; }
-.code-no { font-family: var(--serif); font-size: 1.2rem; min-width: 1.6rem; }
-.code-name { font-weight: 800; }
-.reason { margin: 0.2rem 0 0; color: var(--muted); font-size: 0.88rem; }
+.code-row {
+  justify-content: flex-start;
+  align-items: flex-start;
+  text-align: left;
+}
+.code-no { font-family: var(--serif); font-size: 1.2rem; min-width: 1.6rem; flex: 0 0 auto; text-align: left; }
+.code-body { flex: 1 1 auto; min-width: 0; text-align: left; }
+.code-name { font-weight: 800; text-align: left; }
+.reason { margin: 0.2rem 0 0; color: var(--muted); font-size: 0.88rem; text-align: left; }
 .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; }
 table { border-collapse: collapse; width: 100%; font-size: 0.78rem; background: white; }
 th, td { border-bottom: 1px solid var(--line); padding: 0.35rem; text-align: left; vertical-align: top; min-width: 4.6rem; }
@@ -215,6 +220,8 @@ td.blank-cell { color: #a8a29e; }
   .tab.print-source { display: block !important; }
   .pane { display: block !important; margin-bottom: 0.6rem; }
   .card { box-shadow: none; break-inside: avoid; }
+  .code-row { justify-content: flex-start; align-items: flex-start; text-align: left; }
+  .code-body, .code-name, .reason { text-align: left; }
   .table-wrap { overflow: visible; }
   table { font-size: 7.5pt; }
   th, td { min-width: 0; }

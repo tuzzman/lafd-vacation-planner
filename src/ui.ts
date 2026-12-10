@@ -329,7 +329,7 @@ function guideView(state: AppState, plan: PlanResult, ranking: RankedCode[]): st
           ${ranking.map((item) => `
             <article class="code-row">
               <div class="code-no">${item.rank}</div>
-              <div>
+              <div class="code-body">
                 <div class="code-name">${item.code}</div>
                 <p class="reason">${esc(item.reason)}</p>
               </div>
