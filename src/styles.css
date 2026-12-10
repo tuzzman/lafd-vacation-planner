@@ -112,6 +112,24 @@ textarea { min-height: 7rem; resize: vertical; }
 .primary:hover { background: var(--crimson-dark); }
 .ghost, .text-btn { background: white; border: 1px solid var(--line); }
 .stack { display: flex; flex-direction: column; gap: 0.5rem; }
+.json-help {
+  background: #faf7f2;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 0.35rem 0.85rem 0.75rem;
+  text-align: left;
+}
+.json-help summary {
+  cursor: pointer;
+  font-weight: 700;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+}
+.json-help p, .json-help li { color: var(--ink); font-size: 0.95rem; line-height: 1.45; }
+.json-help p { margin: 0.15rem 0 0.45rem; }
+.json-help ul { margin: 0; padding-left: 1.15rem; }
+.json-help li { margin: 0.35rem 0; }
 .msg { background: #ecfdf5; color: #14532d; border-radius: 12px; padding: 0.6rem 0.75rem; }
 
 .cal-head { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
