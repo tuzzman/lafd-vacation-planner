@@ -79,6 +79,14 @@ export function friendlyShort(iso: string): string {
   return `${Number(m)}/${Number(d)}`;
 }
 
+const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
+
+/** Apr 3, for a segment range. */
+export function monthDay(iso: string): string {
+  const [, m, d] = iso.split("-");
+  return `${SHORT_MONTHS[Number(m) - 1]} ${Number(d)}`;
+}
+
 export function yearOf(iso: string): number {
   return Number(iso.slice(0, 4));
 }

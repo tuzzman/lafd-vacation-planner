@@ -4,6 +4,7 @@ import { coveredDates, type FlightOptions } from "./home";
 import { workedPlanningHolidays } from "./holidays";
 import { segment, segmentForBetween, segmentForShift, SEGMENT_DAY_COST, SHIFT_DAY_COST, type VacationSegment } from "./segments";
 import { priorityPlain } from "./priorityLabel";
+import { normalizeRanked, type RankedSegment } from "./rankedSegments";
 import type { Priority, Rules, Target } from "./types";
 
 export const MAX_ROUNDS = 6;
@@ -12,6 +13,8 @@ export interface PlanInput {
   platoon: Platoon;
   budget: number;
   targets: Target[];
+  /** Member-ranked segments. Empty keeps the date-only planner. */
+  segments?: RankedSegment[];
   rules: Rules;
   flights: FlightOptions;
 }
@@ -77,6 +80,12 @@ interface Option {
 }
 
 export function buildPlan(input: PlanInput): PlanResult {
+  const ranked = normalizeRanked(input.segments);
+  if (ranked.length === 0) return buildPlanFromDates(input);
+  return buildPlanFromRanked(input, ranked);
+}
+
+function buildPlanFromDates(input: PlanInput): PlanResult {
   const notes: string[] = [];
   const commuter = input.rules.commuterHomeModel;
   const flights = input.flights;
@@ -198,14 +207,14 @@ function forcedOption(input: PlanInput, target: PlanTarget): Option | null {
   return null;
 }
 
-function packForced(options: Option[], targets: PlanTarget[], budget: number): Option[] {
+function packForced(options: Option[], targets: PlanTarget[], budget: number, roundLimit = MAX_ROUNDS): Option[] {
   const needs = new Set(targets.filter((target) => target.tier === "need").map((target) => target.date));
   const value = (option: Option) => option.shifts.filter((iso) => needs.has(iso)).length + option.shifts.filter((iso) => needs.has(addDays(iso, 1)) || needs.has(addDays(iso, -1))).length;
   const ranked = [...options].sort((a, b) => value(b) - value(a) || a.serves.localeCompare(b.serves));
   const kept: Option[] = [];
   let days = 0;
   for (const option of ranked) {
-    if (kept.length >= MAX_ROUNDS) break;
+    if (kept.length >= roundLimit) break;
     if (days + option.dayCost > budget) continue;
     kept.push(option);
     days += option.dayCost;
@@ -390,11 +399,12 @@ function toPicks(
   commuter: boolean,
   flights: FlightOptions,
   already: string[] = [],
+  preserveOrder = false,
 ): PlanPick[] {
   const segments = options.filter((option) => option.kind === "segment").sort((a, b) => (a.segment?.number ?? 0) - (b.segment?.number ?? 0));
   const shifts = options.filter((option) => option.kind === "shift").sort((a, b) => a.shifts[0].localeCompare(b.shifts[0]));
   // Backups stay in preference order (a break-tied shift ahead of a middle shift).
-  const ordered = role === "backup" ? options : [...segments, ...shifts];
+  const ordered = role === "backup" || preserveOrder ? options : [...segments, ...shifts];
   const running = already.slice();
   return ordered.map((option) => {
     const before = coveredDates(input.platoon, running, commuter, flights);
@@ -465,4 +475,157 @@ function shiftOption(date: string, role: ShiftRole, serves: string): Option {
 
 function sumCost(options: Option[]): number {
   return options.reduce((sum, option) => sum + option.dayCost, 0);
+}
+
+function rankedOption(platoon: Platoon, item: RankedSegment): Option {
+  return segmentOption(segment(platoon, item.number), `ranked:${item.number}`);
+}
+
+function orderDatePicks(options: Option[]): Option[] {
+  const segments = options.filter((option) => option.kind === "segment").sort((a, b) => (a.segment?.number ?? 0) - (b.segment?.number ?? 0));
+  const shifts = options.filter((option) => option.kind === "shift").sort((a, b) => a.shifts[0].localeCompare(b.shifts[0]));
+  return [...segments, ...shifts];
+}
+
+/** Date-derived picks for the requested tiers, using only the rounds and days still open. */
+function dateDerived(input: PlanInput, placed: Option[], skip: Set<string>, tiers: Tier[]): Option[] {
+  const roundsLeft = MAX_ROUNDS - placed.length;
+  const daysLeft = input.budget - sumCost(placed);
+  if (roundsLeft <= 0 || daysLeft <= 0) return [];
+  const tierSet = new Set(tiers);
+  const wantHolidays = tierSet.has("holiday") && input.rules.considerHolidays;
+  const targets = mergeHolidayTargets({
+    ...input,
+    rules: { ...input.rules, considerHolidays: wantHolidays },
+  }).filter((target) => tierSet.has(target.tier));
+  const commuter = input.rules.commuterHomeModel;
+  const flights = input.flights;
+  const natural = coveredDates(input.platoon, [], commuter, flights);
+  const forced: Option[] = [];
+  if (tierSet.has("need")) {
+    for (const target of targets.filter((item) => item.tier === "need")) {
+      if (natural.has(target.date)) continue;
+      const option = forcedOption(input, target);
+      if (option && !skip.has(option.id) && !forced.some((item) => item.id === option.id)) forced.push(option);
+    }
+  }
+  let forcedFit = forced;
+  if (sumCost(forced) > daysLeft || forced.length > roundsLeft) {
+    forcedFit = packForced(forced, targets, daysLeft, roundsLeft);
+  }
+  const baseShifts = [...placed, ...forcedFit].flatMap((option) => option.shifts);
+  const blocked = new Set([...skip, ...forcedFit.map((option) => option.id)]);
+  const baseCovered = coveredDates(input.platoon, baseShifts, commuter, flights);
+  const openTargets = targets.filter((target) => !baseCovered.has(target.date));
+  const candidates = candidatesFor(input, openTargets, blocked);
+  const chosen = search(
+    input,
+    candidates,
+    baseShifts,
+    daysLeft - sumCost(forcedFit),
+    roundsLeft - forcedFit.length,
+    targets,
+    commuter,
+    flights,
+  );
+  return orderDatePicks([...forcedFit, ...chosen]);
+}
+
+/**
+ * Ranked Needs, then date-derived Needs, then ranked Wants, then date-derived Wants.
+ * A segment number is used at most once. Overflow becomes a substitute.
+ */
+function buildPlanFromRanked(input: PlanInput, ranked: RankedSegment[]): PlanResult {
+  const notes: string[] = [];
+  const commuter = input.rules.commuterHomeModel;
+  const flights = input.flights;
+  const targets = mergeHolidayTargets(input);
+  const natural = coveredDates(input.platoon, [], commuter, flights);
+  const placed: Option[] = [];
+  const skip = new Set<string>();
+  const overflow: Option[] = [];
+
+  const takeRanked = (item: RankedSegment) => {
+    const option = rankedOption(input.platoon, item);
+    if (skip.has(option.id)) return;
+    const roundsLeft = MAX_ROUNDS - placed.length;
+    const daysLeft = input.budget - sumCost(placed);
+    if (roundsLeft <= 0 || daysLeft < option.dayCost) {
+      overflow.push(option);
+      skip.add(option.id);
+      return;
+    }
+    placed.push(option);
+    skip.add(option.id);
+  };
+
+  for (const item of ranked.filter((entry) => entry.priority === "need")) takeRanked(item);
+  for (const option of dateDerived(input, placed, skip, ["need"])) {
+    if (skip.has(option.id)) continue;
+    placed.push(option);
+    skip.add(option.id);
+  }
+  for (const item of ranked.filter((entry) => entry.priority === "want")) takeRanked(item);
+  for (const option of dateDerived(input, placed, skip, ["want", "holiday"])) {
+    if (skip.has(option.id)) continue;
+    placed.push(option);
+    skip.add(option.id);
+  }
+
+  const primaryShifts = placed.flatMap((option) => option.shifts);
+  const primaryCovered = coveredDates(input.platoon, primaryShifts, commuter, flights);
+  const stillOpen = targets.filter((target) => !primaryCovered.has(target.date) && target.tier !== "holiday");
+  const extraBackups = backupOptions(input, stillOpen, skip);
+  const backups = [...overflow, ...extraBackups.filter((option) => !skip.has(option.id))];
+
+  const primaryPicks = toPicks(placed, "primary", input, targets, commuter, flights, [], true);
+  const backupPicks = toPicks(backups, "backup", input, targets, commuter, flights, primaryShifts);
+  const picks = [...primaryPicks, ...backupPicks];
+
+  const coverage = targets
+    .filter((target) => target.tier !== "holiday")
+    .map((target) => ({
+      date: target.date,
+      label: target.label,
+      priority: target.tier as Priority,
+      covered: primaryCovered.has(target.date),
+      natural: natural.has(target.date),
+    }))
+    .sort((a, b) => cmp(a.date, b.date));
+  const count = (priority: Priority) => {
+    const rows = coverage.filter((row) => row.priority === priority);
+    return { covered: rows.filter((row) => row.covered).length, total: rows.length };
+  };
+  const needs = count("need");
+  const wants = count("want");
+  const uncovered = coverage.filter((row) => !row.covered);
+
+  notes.push(`Ranked segments are placed in your order: ${priorityPlain("need")} segments first, then segments chosen from dates, then ${priorityPlain("want")} segments.`);
+  if (overflow.length) {
+    notes.push(`Some ranked segments do not fit in the day balance or the six NSS rounds. They are listed after line 6 as substitutes.`);
+  }
+  if (input.budget <= 0) notes.push("Set a vacation-day balance above zero to build a plan.");
+  if (!coverage.length) notes.push(`Your ranked segments are in the plan. Mark dates too if you have specific days off.`);
+  if (uncovered.some((row) => row.priority === "need")) {
+    notes.push(`Still open ${priorityPlain("need")} dates: ${uncovered.filter((row) => row.priority === "need").map((row) => friendlyShort(row.date)).join(", ")}.`);
+  }
+  notes.push(
+    `${priorityPlain("need")} covered ${needs.covered}/${needs.total}. ${priorityPlain("want")} covered ${wants.covered}/${wants.total}. A ${priorityPlain("need")} date is never dropped to cover ${priorityPlain("want")} dates.`,
+  );
+  notes.push(
+    "NSS awards one choice per round. With all six rounds open you receive master-list items 1 through 6, which are the picks sized to the day budget. Later items are substitutes if an earlier choice is gone.",
+  );
+
+  return {
+    picks,
+    primary: primaryPicks,
+    backups: backupPicks,
+    daysUsed: sumCost(placed),
+    budget: input.budget,
+    coverage,
+    needs,
+    wants,
+    uncovered,
+    notes,
+  };
 }

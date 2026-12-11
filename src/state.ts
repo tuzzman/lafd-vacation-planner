@@ -1,5 +1,6 @@
 import type { Platoon } from "./domain/cycle";
 import { exampleState } from "./domain/example";
+import { normalizeRanked } from "./domain/rankedSegments";
 import { defaultState, RANKS, type AppState, type Profile, type Rules, type Target, type Travel } from "./domain/types";
 
 const KEY = "lafd-2027-planner-v1";
@@ -98,18 +99,24 @@ export function confirmClearAll(confirmed: boolean): boolean {
 }
 
 export function exportPayload(): string {
-  const { profile, targets, rules } = state;
-  return JSON.stringify({ version: 2, profile, targets, rules }, null, 2);
+  const { profile, targets, rules, segments } = state;
+  return JSON.stringify({ version: 3, profile, targets, rules, segments }, null, 2);
 }
 
 export function importPayload(text: string): string {
   const raw = JSON.parse(text) as unknown;
   if (!raw || typeof raw !== "object") throw new Error("That file is not a planner export.");
-  const data = raw as { version?: number; profile?: Profile; targets?: Target[]; rules?: Rules };
-  if ((data.version !== 1 && data.version !== 2) || !data.profile || !data.targets || !data.rules) {
+  const data = raw as { version?: number; profile?: Profile; targets?: Target[]; rules?: Rules; segments?: unknown };
+  if ((data.version !== 1 && data.version !== 2 && data.version !== 3) || !data.profile || !data.targets || !data.rules) {
     throw new Error("That file is not a planner export.");
   }
-  state = sanitize({ ...defaultState(), profile: data.profile, targets: data.targets, rules: data.rules });
+  state = sanitize({
+    ...defaultState(),
+    profile: data.profile,
+    targets: data.targets,
+    rules: data.rules,
+    segments: normalizeRanked(data.segments),
+  });
   removeKey(OWN_KEY);
   removeKey(EXAMPLE_FLAG);
   persist();
@@ -166,6 +173,7 @@ function sanitize(raw: unknown): AppState {
   return {
     profile: sanitizeProfile(data.profile, base.profile),
     targets: sanitizeTargets(data.targets),
+    segments: normalizeRanked(data.segments),
     rules: sanitizeRules(data.rules, base.rules),
     month: typeof data.month === "string" && /^2027-\d{2}$/.test(data.month) ? data.month : base.month,
   };

@@ -1,5 +1,6 @@
 import type { Platoon } from "./cycle";
 import type { FlightOptions } from "./home";
+import type { RankedSegment } from "./rankedSegments";
 
 export type Travel = "local" | "commuter";
 /** Need: must have the day off. Want: nice to have off. */
@@ -37,6 +38,8 @@ export interface Rules {
 export interface AppState {
   profile: Profile;
   targets: Target[];
+  /** Segments the member picked, in priority order. */
+  segments: RankedSegment[];
   rules: Rules;
   /** ISO date shown in the dates calendar. */
   month: string;
@@ -69,6 +72,7 @@ export function defaultState(): AppState {
       lateFlightBack: true,
     },
     targets: [],
+    segments: [],
     rules: {
       preferShiftTiedToBreak: true,
       betweenShiftTakesSegment: false,
