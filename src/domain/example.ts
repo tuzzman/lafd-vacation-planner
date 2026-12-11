@@ -36,6 +36,7 @@ export function exampleState(): AppState {
       lateFlightBack: true,
     },
     targets,
+    segments: [],
     rules: {
       preferShiftTiedToBreak: true,
       betweenShiftTakesSegment: true,

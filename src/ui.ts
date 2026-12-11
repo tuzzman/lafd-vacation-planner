@@ -1,10 +1,12 @@
 import { ahCode, isBetweenShift, isWorkday, shiftRole, type Platoon } from "./domain/cycle";
-import { friendly, friendlyShort, monthName, weekdayName, weekdayShort } from "./domain/dates";
+import { friendly, friendlyShort, monthDay, monthName, weekdayName, weekdayShort } from "./domain/dates";
+import { flowCard, stepMarks } from "./domain/flow";
 import { buildPlan, type PlanPick, type PlanResult } from "./domain/optimize";
 import { nssTable } from "./domain/nss";
 import { rankCodes, type RankedCode } from "./domain/rank";
 import { CSV_TEMPLATE, parseDates } from "./domain/schedule";
 import { planningHolidays } from "./domain/holidays";
+import { segment } from "./domain/segments";
 import { priorityBadge, priorityPlain } from "./domain/priorityLabel";
 import { CLEAR_ALL_CONFIRM, hasPlannerContents, IMPORT_REPLACE_CONFIRM, JSON_BACKUP_INTRO, JSON_BACKUP_POINTS } from "./domain/jsonHelp";
 import { flightsOf, RANKS, type AppState, type Priority, type Target } from "./domain/types";
@@ -18,6 +20,8 @@ let tab: Tab = "profile";
 let pane: GuidePane = "nss";
 let markMode: MarkMode = "need";
 let importPriority: Priority = "need";
+let segmentPriority: Priority = "need";
+let segmentDraft = "";
 let message = "";
 let focusedDay = "2027-02-16";
 let cacheKey = "";
@@ -111,7 +115,9 @@ function cssEscape(value: string): string {
 }
 
 function shell(state: AppState): string {
-  const plan = tab === "plan" || tab === "guide" ? ensureComputed(state) : null;
+  const computed = ensureComputed(state);
+  const plan = tab === "plan" || tab === "guide" ? computed : null;
+  const planPicks = computed.plan.primary.length;
   return `
     <a class="skip" href="#main">Skip to content</a>
     <div class="app">
@@ -134,25 +140,59 @@ function shell(state: AppState): string {
         <button class="primary" type="button" data-key="exit-example" data-action="exit-example">Exit example</button>
       </div>` : ""}
       <main id="main">
-        <section class="tab ${tab === "profile" ? "active" : ""}" data-panel="profile">${profileView(state)}</section>
-        <section class="tab ${tab === "dates" ? "active" : ""}" data-panel="dates">${datesView(state)}</section>
+        <section class="tab ${tab === "profile" ? "active" : ""}" data-panel="profile">${profileView(state, planPicks)}</section>
+        <section class="tab ${tab === "dates" ? "active" : ""}" data-panel="dates">${datesView(state, planPicks)}</section>
         <section class="tab ${tab === "plan" ? "active" : ""}" data-panel="plan">${plan ? planView(state, plan.plan) : ""}</section>
         <section class="tab print-source ${tab === "guide" ? "active" : ""}" data-panel="guide">${plan ? guideView(state, plan.plan, plan.ranking) : ""}</section>
       </main>
-      <nav class="nav" aria-label="Sections">
-        ${navButton("profile", "Profile")}
-        ${navButton("dates", "Dates")}
-        ${navButton("plan", "Plan")}
-        ${navButton("guide", "Guide")}
+      <nav class="nav" aria-label="Steps">
+        ${stepMarks({
+          vacationDays: state.profile.vacationDays,
+          dateCount: state.targets.length,
+          segmentCount: state.segments.length,
+          planPicks,
+        }).map((step) => navButton(step.tab, step.label, step.number, step.done)).join("")}
       </nav>
     </div>`;
 }
 
-function navButton(id: Tab, label: string): string {
-  return `<button type="button" data-key="tab:${id}" data-action="tab" data-tab="${id}" ${tab === id ? 'aria-current="page"' : ""}>${label}</button>`;
+function navButton(id: Tab, label: string, number: number, done: boolean): string {
+  const current = tab === id;
+  const mark = done && !current ? "✓" : String(number);
+  return `<button type="button" data-key="tab:${id}" data-action="tab" data-tab="${id}" data-done="${done}" ${current ? 'aria-current="page"' : ""} aria-label="Step ${number} of 4, ${label}${done ? ", complete" : ""}"><span class="step-no" aria-hidden="true">${mark}</span><span>${label}</span></button>`;
 }
 
-function profileView(state: AppState): string {
+function nextStep(state: AppState, which: Tab, planPicks: number): string {
+  const card = flowCard({
+    tab: which,
+    vacationDays: state.profile.vacationDays,
+    dateCount: state.targets.length,
+    segmentCount: state.segments.length,
+    planPicks,
+  });
+  const next = card.next
+    ? `<button class="primary" type="button" data-key="next:${card.next.tab}" data-action="tab" data-tab="${card.next.tab}">${card.next.label}</button>`
+    : "";
+  const back = card.back
+    ? `<button class="back-link" type="button" data-key="back:${card.back.tab}" data-action="tab" data-tab="${card.back.tab}">${card.back.label}</button>`
+    : "";
+  const extras = card.printExport
+    ? `<div class="row">
+        <button class="primary" type="button" data-key="guide-print" data-action="print">Print this guide</button>
+        <button class="ghost" type="button" data-key="guide-export" data-action="export">Export JSON</button>
+      </div>`
+    : "";
+  return `
+    <aside class="next-step no-print">
+      <p class="eyebrow">Step ${card.step} of 4</p>
+      <p>${card.body}</p>
+      ${extras}
+      ${next}
+      ${back}
+    </aside>`;
+}
+
+function profileView(state: AppState, planPicks: number): string {
   const { profile, rules } = state;
   return `
     <article class="card">
@@ -225,10 +265,11 @@ function profileView(state: AppState): string {
     <article class="card">
       <h2>What this will not do</h2>
       <p class="help">It does not log in to NSS, does not know your battalion’s quota, and does not assign codes. Six rounds can award six choices. The first six lines of the guide are sized to your day balance. Anything after that is a substitute if an earlier choice is gone. Linked segment lines (Segment #2, or consecutive segments) are all-or-nothing, so the guide keeps every segment on Segment #1 alone.</p>
-    </article>`;
+    </article>
+    ${nextStep(state, "profile", planPicks)}`;
 }
 
-function datesView(state: AppState): string {
+function datesView(state: AppState, planPicks: number): string {
   const [year, month] = state.month.split("-").map(Number);
   const cells = monthCells(year, month);
   const targetByDate = new Map(state.targets.map((target) => [target.date, target]));
@@ -241,7 +282,7 @@ function datesView(state: AppState): string {
         <h2>${monthName(month - 1)} ${year}</h2>
         <button class="icon-btn" type="button" data-key="month:1" data-action="month" data-value="1" aria-label="Next month">›</button>
       </div>
-      <p class="help">${platoon} shift work days are shaded. Add the dates you'd like off, then mark each one with a priority. Off days show that day’s Assign-Hire code.</p>
+      <p class="help">${platoon} shift work days are shaded. Add the dates you'd like off, then mark each one with a priority. Or pick whole segments below, in the order you want them awarded. Off days show that day’s Assign-Hire code.</p>
       <div class="mode" role="radiogroup" aria-label="Priority for the next date you tap">
         <button type="button" data-key="mark:need" data-action="mark" data-value="need" aria-pressed="${markMode === "need"}" aria-label="Set the next date to priority Need">${priorityBadge("need")}</button>
         <button type="button" data-key="mark:want" data-action="mark" data-value="want" aria-pressed="${markMode === "want"}" aria-label="Set the next date to priority Want">${priorityBadge("want")}</button>
@@ -260,6 +301,7 @@ function datesView(state: AppState): string {
         <p class="help" style="margin:0.3rem 0 0">${dayDetail(platoon, focusedDay, focus)}</p>
       </div>
     </article>
+    ${segmentsCard(state)}
     <article class="card">
       <h2>Marked dates</h2>
       ${state.targets.length === 0 ? `<p class="help">None yet. Tap a day, or import a list.</p>` : `
@@ -295,6 +337,45 @@ function datesView(state: AppState): string {
         <button class="ghost" type="button" data-key="template" data-action="template">CSV template</button>
       </div>
       ${message ? `<p class="msg" role="status">${esc(message)}</p>` : ""}
+    </article>
+    ${nextStep(state, "dates", planPicks)}`;
+}
+
+function segmentsCard(state: AppState): string {
+  const platoon = state.profile.platoon;
+  const rows = state.segments.map((item, index) => {
+    const range = segment(platoon, item.number);
+    const label = `Segment ${item.number} · ${monthDay(range.start)}–${monthDay(range.end)}`;
+    return `
+      <li class="segment-row">
+        <span class="rank-no">${index + 1}</span>
+        <div class="segment-copy">
+          <strong>${label}</strong>
+          <span class="help">6 days</span>
+        </div>
+        <div class="segment-actions">
+          <button class="text-btn" type="button" data-key="segment-priority:${item.number}" data-action="segment-priority" data-index="${index}" data-value="${item.priority === "need" ? "want" : "need"}" aria-label="Change segment ${item.number} to priority ${item.priority === "need" ? "Want" : "Need"}">${priorityBadge(item.priority)}</button>
+          <button class="text-btn" type="button" data-key="segment-up:${item.number}" data-action="segment-move" data-index="${index}" data-value="-1" ${index === 0 ? "disabled" : ""} aria-label="Move segment ${item.number} up">Up</button>
+          <button class="text-btn" type="button" data-key="segment-down:${item.number}" data-action="segment-move" data-index="${index}" data-value="1" ${index === state.segments.length - 1 ? "disabled" : ""} aria-label="Move segment ${item.number} down">Down</button>
+          <button class="text-btn" type="button" data-key="segment-remove:${item.number}" data-action="segment-remove" data-index="${index}" aria-label="Remove segment ${item.number}">Remove</button>
+        </div>
+      </li>`;
+  }).join("");
+  return `
+    <article class="card">
+      <h2>My segments</h2>
+      <p class="help">Add segments by number, from 1 to 41, in the order you would like them awarded. Each one costs 6 vacation days and is entered on Segment #1 only. ${priorityBadge("need")} segments are taken before ${priorityBadge("want")} segments, and both come ahead of a segment the planner would choose from a date. Up and Down change that order.</p>
+      <div class="segmented" role="radiogroup" aria-label="Priority for the next segment">
+        <button type="button" data-key="segment-priority-mode:need" data-action="segment-priority-mode" data-value="need" aria-pressed="${segmentPriority === "need"}" aria-label="New segments use priority Need">${priorityBadge("need")}</button>
+        <button type="button" data-key="segment-priority-mode:want" data-action="segment-priority-mode" data-value="want" aria-pressed="${segmentPriority === "want"}" aria-label="New segments use priority Want">${priorityBadge("want")}</button>
+      </div>
+      <div class="row add-segment">
+        <label class="field grow"><span>Segment number</span>
+          <input data-key="field:segment-number" data-field="segment-number" type="number" min="1" max="41" inputmode="numeric" placeholder="1–41" value="${esc(segmentDraft)}" />
+        </label>
+        <button class="primary" type="button" data-key="add-segment" data-action="add-segment">Add segment</button>
+      </div>
+      ${state.segments.length === 0 ? `<p class="help">None yet. The plan can still be built from dates alone.</p>` : `<ol class="segment-list">${rows}</ol>`}
     </article>`;
 }
 
@@ -325,7 +406,7 @@ function planView(state: AppState, plan: PlanResult): string {
   return `
     <article class="card">
       <h2>Your ${state.profile.vacationDays}-day plan</h2>
-      <p class="help">${state.profile.platoon} shift · ${state.profile.rank} · ${state.profile.travel === "commuter" ? "commuter" : "local"}. A ${priorityBadge("need")} date is covered before any ${priorityBadge("want")} date. Change the rules on Profile and this rebuilds.</p>
+      <p class="help">${state.profile.platoon} shift · ${state.profile.rank} · ${state.profile.travel === "commuter" ? "commuter" : "local"}. Ranked ${priorityBadge("need")} segments come first, then ${priorityBadge("need")} dates, then ranked ${priorityBadge("want")} segments, then ${priorityBadge("want")} dates. Change the rules on Profile and this rebuilds.</p>
       <div class="stats">
         <div class="stat"><b>${plan.daysUsed}/${plan.budget}</b><span>days in the plan</span></div>
         <div class="stat"><b>${plan.needs.covered}/${plan.needs.total}</b><span>${priorityBadge("need")} covered</span></div>
@@ -348,7 +429,8 @@ function planView(state: AppState, plan: PlanResult): string {
           </li>`).join("")}
         ${plan.uncovered.length ? `<p class="help">${renderLabeledText(`Still open: ${plan.uncovered.map((row) => `${friendlyShort(row.date)} ${priorityPlain(row.priority)}`).join(", ")}.`)}</p>` : `<p class="help">Every marked date is covered.</p>`}
       </ul>
-    </article>`;
+    </article>
+    ${nextStep(state, "plan", plan.primary.length)}`;
 }
 
 function pickCard(pick: PlanPick, index: number, state: AppState): string {
@@ -439,7 +521,8 @@ function guideView(state: AppState, plan: PlanResult, ranking: RankedCode[]): st
         <p class="help">A segment that includes Thanksgiving, Christmas Eve, or Christmas requires a work guarantor, and so does a single vacation day on New Year’s Day, Easter, July 4, Thanksgiving, Christmas Eve, or Christmas. This planner does not find a guarantor for you.</p>
         <p class="help">B segment 1 and A segment 41 are printed in Special Order No. 2 as a single in-year shift (1/2/2027 and 12/30). The planner uses the full 13-day range so all three shifts stay with the segment.</p>
       </article>
-    </section>`;
+    </section>
+    ${nextStep(state, "guide", plan.primary.length)}`;
 }
 
 function roundRows(picks: PlanPick[]): string {
@@ -460,12 +543,13 @@ function roundRows(picks: PlanPick[]): string {
 }
 
 function ensureComputed(state: AppState): { plan: PlanResult; ranking: RankedCode[] } {
-  const key = JSON.stringify({ profile: state.profile, targets: state.targets, rules: state.rules });
+  const key = JSON.stringify({ profile: state.profile, targets: state.targets, rules: state.rules, segments: state.segments });
   if (cache && cacheKey === key) return cache;
   const plan = buildPlan({
     platoon: state.profile.platoon,
     budget: state.profile.vacationDays,
     targets: state.targets,
+    segments: state.segments,
     rules: state.rules,
     flights: flightsOf(state.profile),
   });
@@ -567,6 +651,61 @@ function onClick(event: Event): void {
     download("dates-template.csv", CSV_TEMPLATE, "text/csv");
     return;
   }
+  if (action === "segment-priority-mode") {
+    segmentPriority = target.dataset.value === "want" ? "want" : "need";
+    render(root);
+    return;
+  }
+  if (action === "add-segment") {
+    const number = Number(segmentDraft);
+    if (!Number.isInteger(number) || number < 1 || number > 41) {
+      message = "Enter a segment number from 1 to 41.";
+      render(root);
+      return;
+    }
+    if (getState().segments.some((item) => item.number === number)) {
+      message = `Segment ${number} is already in your list.`;
+      render(root);
+      return;
+    }
+    update((draft) => {
+      draft.segments.push({ number, priority: segmentPriority });
+    });
+    segmentDraft = "";
+    message = `Added segment ${number}.`;
+    render(root);
+    return;
+  }
+  if (action === "segment-move") {
+    const index = Number(target.dataset.index);
+    const dir = Number(target.dataset.value);
+    update((draft) => {
+      const next = index + dir;
+      if (next < 0 || next >= draft.segments.length) return;
+      const [item] = draft.segments.splice(index, 1);
+      draft.segments.splice(next, 0, item);
+    });
+    render(root);
+    return;
+  }
+  if (action === "segment-priority") {
+    const index = Number(target.dataset.index);
+    const priority: Priority = target.dataset.value === "want" ? "want" : "need";
+    update((draft) => {
+      const item = draft.segments[index];
+      if (item) item.priority = priority;
+    });
+    render(root);
+    return;
+  }
+  if (action === "segment-remove") {
+    const index = Number(target.dataset.index);
+    update((draft) => {
+      if (index >= 0 && index < draft.segments.length) draft.segments.splice(index, 1);
+    });
+    render(root);
+    return;
+  }
   if (action === "remove") {
     const date = target.dataset.date!;
     update((draft) => { draft.targets = draft.targets.filter((item) => item.date !== date); });
@@ -575,6 +714,7 @@ function onClick(event: Event): void {
   }
   if (action === "example") {
     loadExample();
+    segmentDraft = "";
     message = "Loaded the anonymized C-shift example. No name is stored. Exit example to return to your own plan.";
     tab = "plan";
     render(root, { preserveScroll: false, focusKey: "tab:plan" });
@@ -588,6 +728,7 @@ function onClick(event: Event): void {
   }
   if (action === "clear-all") {
     if (!confirmClearAll(window.confirm(CLEAR_ALL_CONFIRM))) return;
+    segmentDraft = "";
     message = "Cleared. This browser is back to a fresh planner.";
     tab = "profile";
     render(root, { preserveScroll: false, focusKey: "clear-all" });
@@ -617,6 +758,10 @@ function onChange(event: Event): void {
   const field = input.dataset.field;
   const root = document.getElementById("app");
   if (!field || !root) return;
+  if (field === "segment-number") {
+    segmentDraft = input.value;
+    return;
+  }
   if (field === "rank") {
     update((draft) => { draft.profile.rank = input.value; });
     renderAfterNativePicker(root);
