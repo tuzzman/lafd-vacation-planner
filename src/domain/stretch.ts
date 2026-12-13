@@ -86,9 +86,10 @@ export interface StretchPlacement {
 }
 
 /**
- * Walk the current ranking top-down. A code that runs too long on its own, or
- * together with a code already kept above it, moves below the codes that fit.
- * Demoted codes keep their relative order and are checked again.
+ * Three tiers, each in the original ranking order:
+ * codes that fit, then codes that run long only with a kept code above them,
+ * then codes that exceed the limit on their own. A single-code violation is
+ * never kept, so it cannot force another code down.
  */
 export function placeStretchOrder(args: {
   order: readonly string[];
@@ -99,24 +100,36 @@ export function placeStretchOrder(args: {
 }): StretchPlacement {
   const hours = limitHours(args.limit);
   const notes = new Map<string, string>();
-  const longestOf = (codes: readonly string[]) =>
+  const runsOf = (codes: readonly string[]) =>
     workRuns({
       platoon: args.platoon,
       codes,
       vacationShifts: args.vacationShifts,
       exempt: args.exempt,
-    }).longest;
+    });
 
-  let pending = [...args.order];
+  const solos: string[] = [];
+  const candidates: string[] = [];
+  for (const code of args.order) {
+    const alone = runsOf([code]);
+    if (alone.longest > args.limit) {
+      solos.push(code);
+      notes.set(code, stretchNote(alone.runs, args.limit));
+    } else {
+      candidates.push(code);
+    }
+  }
+
+  let pending = candidates;
   const kept: string[] = [];
+  let pairs: string[] = [];
   for (let pass = 0; pending.length > 0 && pass < args.order.length; pass += 1) {
     const demoted: string[] = [];
     let accepted = 0;
     for (const code of pending) {
-      const alone = longestOf([code]);
       let worst: { partner: string; longest: number } | null = null;
       for (const partner of kept) {
-        const longest = longestOf([code, partner]);
+        const longest = runsOf([code, partner]).longest;
         if (longest > args.limit && (!worst || longest > worst.longest)) worst = { partner, longest };
       }
       if (worst) {
@@ -125,31 +138,15 @@ export function placeStretchOrder(args: {
           code,
           `With ${worst.partner} above it, this makes ${worst.longest} shifts in a row (${worst.longest * 24} hours), over your ${hours}-hour limit.`,
         );
-      } else if (alone > args.limit) {
-        demoted.push(code);
-        notes.set(
-          code,
-          stretchNote(
-            workRuns({
-              platoon: args.platoon,
-              codes: [code],
-              vacationShifts: args.vacationShifts,
-              exempt: args.exempt,
-            }).runs,
-            args.limit,
-          ),
-        );
       } else {
         kept.push(code);
         accepted += 1;
         notes.set(code, `Stays within your ${hours}-hour limit.`);
       }
     }
-    if (accepted === 0) {
-      kept.push(...demoted);
-      break;
-    }
+    pairs = demoted;
+    if (accepted === 0) break;
     pending = demoted;
   }
-  return { order: kept, notes };
+  return { order: [...kept, ...pairs, ...solos], notes };
 }

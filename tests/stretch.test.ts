@@ -113,11 +113,15 @@ describe("work stretches", () => {
     expect(at72.find((item) => item.code === "C6")?.reason).toContain(
       "With C7 above it, this makes 4 shifts in a row (96 hours), over your 72-hour limit.",
     );
-    expect(at48.map((item) => item.code)).toEqual([
+    const order48 = [
       "C9", "C15", "C18", "C6", "C11", "C3",
-      "C13", "C14", "C2", "C1", "C7", "C8",
       "C16", "C10", "C12", "C17", "C4", "C5",
-    ]);
+      "C13", "C14", "C2", "C1", "C7", "C8",
+    ];
+    expect(at48.map((item) => item.code)).toEqual(order48);
+    const solo48 = ["C13", "C14", "C2", "C1", "C7", "C8"];
+    expect(order48.slice(-solo48.length)).toEqual(solo48);
+    expect(order48.slice(0, -solo48.length).some((code) => solo48.includes(code))).toBe(false);
     expect(at48.find((item) => item.code === "C13")?.reason).toContain("over your 48-hour limit");
     expect(at48.find((item) => item.code === "C16")?.reason).toContain(
       "With C15 above it, this makes 3 shifts in a row (72 hours), over your 48-hour limit.",
