@@ -97,6 +97,7 @@ p { line-height: 1.45; }
 .chips input { margin-top: 0.35rem; }
 
 .segmented, .mode { display: flex; gap: 0.35rem; }
+.stretch button { font-size: 0.78rem; line-height: 1.25; white-space: normal; padding: 0.45rem 0.35rem; }
 .segmented button, .mode button, .choice, .nav button, .text-btn, .primary, .ghost {
   min-height: 44px; border-radius: 12px;
 }

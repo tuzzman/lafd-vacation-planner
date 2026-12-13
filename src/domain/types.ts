@@ -1,6 +1,7 @@
 import type { Platoon } from "./cycle";
 import type { FlightOptions } from "./home";
 import type { RankedSegment } from "./rankedSegments";
+import type { WorkStretch } from "./stretch";
 
 export type Travel = "local" | "commuter";
 /** Need: must have the day off. Want: nice to have off. */
@@ -33,6 +34,8 @@ export interface Rules {
   considerHolidays: boolean;
   /** Commuter home model: only 3+ day breaks count. Off when the member is local. */
   commuterHomeModel: boolean;
+  /** Longest on-duty run an Assign-Hire code may create. "none" does not reorder codes. */
+  workStretch: WorkStretch;
 }
 
 export interface AppState {
@@ -78,6 +81,7 @@ export function defaultState(): AppState {
       betweenShiftTakesSegment: false,
       considerHolidays: true,
       commuterHomeModel: false,
+      workStretch: "none",
     },
     month: "2027-01",
   };

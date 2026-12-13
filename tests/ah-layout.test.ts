@@ -11,7 +11,7 @@ const chrome = [
 
 const reasons = [
   "Short reason.",
-  "Middle of a 4-day break. Working it cuts the break into pieces shorter than 3 days, so the off block disappears.",
+  "Middle of a 4-day. Working it cuts it into pieces shorter than 3 days, so the off block disappears.",
   "Includes Labor Day (9/6), a day worth keeping off.",
   "Lands on 8/22 (Appointment) outside a vacation exemption. Working 8/21 splits an off block and drops 8/22 ([Need]).",
   "Includes Christmas (12/25), a day worth keeping off. Lands on 12/25 (Family) outside a vacation exemption. Ranked toward the bottom so it is the code you would least like assigned.",

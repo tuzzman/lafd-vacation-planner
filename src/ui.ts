@@ -242,10 +242,19 @@ function profileView(state: AppState, planPicks: number): string {
         <label class="check"><input data-key="field:lateFlightBack" data-field="lateFlightBack" type="checkbox" ${profile.lateFlightBack ? "checked" : ""} /><span>Late flight back the night before the next shift<small>The last day of a long break counts as home.</small></span></label>
       </div>
       <h3>How the plan chooses</h3>
-      <label class="check"><input data-key="field:preferShiftTiedToBreak" data-field="preferShiftTiedToBreak" type="checkbox" ${rules.preferShiftTiedToBreak ? "checked" : ""} /><span>Prefer single shifts tied to a 4-day break<small>A ${priorityBadge("need")} date on the middle shift takes the whole segment instead of an isolated day.</small></span></label>
+      <label class="check"><input data-key="field:preferShiftTiedToBreak" data-field="preferShiftTiedToBreak" type="checkbox" ${rules.preferShiftTiedToBreak ? "checked" : ""} /><span>Prefer single shifts tied to a 4-day<small>A ${priorityBadge("need")} date on the middle shift takes the whole segment instead of an isolated day.</small></span></label>
       <label class="check"><input data-key="field:betweenShiftTakesSegment" data-field="betweenShiftTakesSegment" type="checkbox" ${rules.betweenShiftTakesSegment ? "checked" : ""} /><span>A ${priorityBadge("need")} date on a between-shift day takes the segment<small>That single off day is not a long enough break until the shifts around it are off too.</small></span></label>
       <label class="check"><input data-key="field:considerHolidays" data-field="considerHolidays" type="checkbox" ${rules.considerHolidays ? "checked" : ""} /><span>Factor in 2027 holidays<small>Worked holidays are light extras. Holiday off-days sink to the bottom of the Assign-Hire list.</small></span></label>
       <label class="check"><input data-key="field:commuterHomeModel" data-field="commuterHomeModel" type="checkbox" ${rules.commuterHomeModel ? "checked" : ""} /><span>Commuter home model<small>Only breaks of 3 or more off days count as covered.</small></span></label>
+      <fieldset class="field">
+        <legend>Most shifts in a row I'm willing to work</legend>
+        <p class="help">This reorders Assign-Hire codes. Each code is checked against your regular shifts for 2027, and a day already covered by planned vacation is not counted as worked. A code that would run longer than the limit is listed after codes that stay within it. No limit keeps the current order.</p>
+        <div class="segmented stretch" role="radiogroup" aria-label="Most shifts in a row I'm willing to work">
+          <button type="button" data-key="stretch:none" data-action="work-stretch" data-value="none" aria-pressed="${rules.workStretch === "none"}">No limit</button>
+          <button type="button" data-key="stretch:72" data-action="work-stretch" data-value="72" aria-pressed="${rules.workStretch === "72"}">3 shifts / 72 hours</button>
+          <button type="button" data-key="stretch:48" data-action="work-stretch" data-value="48" aria-pressed="${rules.workStretch === "48"}">2 shifts / 48 hours</button>
+        </div>
+      </fieldset>
       <div class="stack" style="margin-top:0.8rem">
         <button class="primary" type="button" data-key="example" data-action="example">Load the anonymized C-shift example</button>
         <details class="json-help">
@@ -395,11 +404,11 @@ function dayDetail(platoon: Platoon, iso: string, target: Target | undefined): s
   if (isWorkday(platoon, iso)) {
     const role = shiftRole(platoon, iso);
     const tied = role === "first" || role === "last";
-    return `${platoon} shift works this day (${role} shift of the three${tied ? ", next to a 4-day break" : ", the middle shift"}).${target ? ` Marked: ${target.label}.` : ""}`;
+    return `${platoon} shift works this day (${role} shift of the three${tied ? ", next to a 4-day" : ", the middle shift"}).${target ? ` Marked: ${target.label}.` : ""}`;
   }
   const code = ahCode(platoon, iso);
   const between = isBetweenShift(platoon, iso);
-  return `Off. Assign-Hire code ${code}. ${between ? "Single day between two shifts." : "Inside the 4-day break."}${target ? ` Marked: ${target.label}.` : ""}`;
+  return `Off. Assign-Hire code ${code}. ${between ? "Single day between two shifts." : "Inside the 4-day."}${target ? ` Marked: ${target.label}.` : ""}`;
 }
 
 function planView(state: AppState, plan: PlanResult): string {
@@ -448,10 +457,16 @@ function pickCard(pick: PlanPick, index: number, state: AppState): string {
         <h3>${index}. ${title}</h3>
         <span class="tag">${pick.role === "backup" ? "Backup" : `${pick.dayCost} days`}</span>
       </header>
-      <p class="help" style="margin:0">${range}${pick.kind === "segment" ? `shifts ${pick.shifts.map(friendlyShort).join(", ")}` : pick.shiftRole === "middle" ? "Middle shift" : "Tied to a 4-day break"}</p>
+      <p class="help" style="margin:0">${range}${pick.kind === "segment" ? `shifts ${pick.shifts.map(friendlyShort).join(", ")}` : pick.shiftRole === "middle" ? "Middle shift" : "Tied to a 4-day"}</p>
       <p class="entry"><span class="visually-hidden">NSS line. </span>${esc(pick.line)} → ${esc(pick.entry)}</p>
       <p class="help" style="margin:0">${renderLabeledText(covers.startsWith("No extra") ? covers : `Covers ${covers}`)}</p>
     </article>`;
+}
+
+function stretchLimitLine(value: AppState["rules"]["workStretch"]): string {
+  if (value === "72") return "Limit: 3 shifts in a row (72 hours).";
+  if (value === "48") return "Limit: 2 shifts in a row (48 hours).";
+  return "Limit: no cap on shifts in a row.";
 }
 
 function guideView(state: AppState, plan: PlanResult, ranking: RankedCode[]): string {
@@ -491,7 +506,7 @@ function guideView(state: AppState, plan: PlanResult, ranking: RankedCode[]): st
     <section class="pane ${pane === "ah" ? "active" : ""}" id="pane-ah">
       <article class="card">
         <h2>${state.profile.platoon}-shift Assign-Hire order</h2>
-        <p class="help">Most preferred to work is 1. Least preferred is 18. NSS Related asks you to rank all 18. You are assigned two. Between-shift codes come first because those days do not build a home block.</p>
+        <p class="help">${stretchLimitLine(state.rules.workStretch)} Most preferred to work is 1. Least preferred is 18. NSS Related asks you to rank all 18. You are assigned two. Between-shift codes come first because those days do not build a home block.</p>
         <div class="stack">
           ${ranking.map((item) => `
             <article class="code-row">
@@ -561,6 +576,7 @@ function ensureComputed(state: AppState): { plan: PlanResult; ranking: RankedCod
     commuter: state.rules.commuterHomeModel,
     flights: flightsOf(state.profile),
     considerHolidays: state.rules.considerHolidays,
+    workStretch: state.rules.workStretch,
   });
   cache = { plan, ranking };
   cacheKey = key;
@@ -582,6 +598,12 @@ function onClick(event: Event): void {
   }
   if (action === "pane") {
     pane = target.dataset.value as GuidePane;
+    render(root);
+    return;
+  }
+  if (action === "work-stretch") {
+    const value = target.dataset.value === "72" || target.dataset.value === "48" ? target.dataset.value : "none";
+    update((draft) => { draft.rules.workStretch = value; });
     render(root);
     return;
   }

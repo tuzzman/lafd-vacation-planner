@@ -11,6 +11,7 @@ const rules: Rules = {
   betweenShiftTakesSegment: true,
   considerHolidays: false,
   commuterHomeModel: true,
+  workStretch: "none",
 };
 const flights = { flyOutMorning: true, lateFlightBack: true };
 
