@@ -203,6 +203,7 @@ function sanitizeRules(raw: Rules | undefined, base: Rules): Rules {
     betweenShiftTakesSegment: Boolean(raw.betweenShiftTakesSegment),
     considerHolidays: Boolean(raw.considerHolidays),
     commuterHomeModel: Boolean(raw.commuterHomeModel),
+    workStretch: raw.workStretch === "72" || raw.workStretch === "48" ? raw.workStretch : "none",
   };
 }
 

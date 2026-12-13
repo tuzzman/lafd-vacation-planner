@@ -11,6 +11,7 @@ import { coveredDates, coveredWithout, type FlightOptions } from "./home";
 import { holidayOn, PLANNING_HOLIDAY_IDS, HOLIDAYS_2027 } from "./holidays";
 import { segment, segmentForBetween } from "./segments";
 import { priorityPlain } from "./priorityLabel";
+import { countViolations, stretchNote, stretchShiftLimit, workRuns, type WorkStretch } from "./stretch";
 import type { Target } from "./types";
 
 export interface RankedCode {
@@ -32,6 +33,8 @@ export interface RankInput {
   commuter: boolean;
   flights: FlightOptions;
   considerHolidays: boolean;
+  /** Omitted or "none" leaves the ranking unchanged. */
+  workStretch?: WorkStretch;
 }
 
 const PLANNING = new Set<string>(PLANNING_HOLIDAY_IDS);
@@ -91,7 +94,34 @@ export function rankCodes(input: RankInput): RankedCode[] {
     };
   });
 
-  scored.sort((a, b) => a.score - b.score || a.code.localeCompare(b.code));
+  const limit = stretchShiftLimit(input.workStretch);
+  const stretch = limit
+    ? new Map(
+        scored.map((item) => {
+          const run = workRuns({
+            platoon: input.platoon,
+            code: item.code,
+            vacationShifts: input.vacationShifts,
+            exempt,
+          });
+          return [item.code, { ...run, violations: countViolations(run.runs, limit), note: stretchNote(run.runs, limit) }] as const;
+        }),
+      )
+    : null;
+  scored.sort((a, b) => {
+    if (stretch) {
+      const left = stretch.get(a.code)!;
+      const right = stretch.get(b.code)!;
+      const over = (left.violations > 0 ? 1 : 0) - (right.violations > 0 ? 1 : 0);
+      if (over !== 0) return over;
+      if (left.violations > 0 && left.violations !== right.violations) return left.violations - right.violations;
+      if (left.violations > 0 && left.longest !== right.longest) return left.longest - right.longest;
+    }
+    return a.score - b.score || a.code.localeCompare(b.code);
+  });
+  if (stretch) {
+    for (const item of scored) item.reason = `${item.reason} ${stretch.get(item.code)!.note}`;
+  }
   return scored.map((item, index) => ({
     code: item.code,
     rank: index + 1,
@@ -184,12 +214,12 @@ function breakDamage(args: DamageInput): { penalty: number; reason: string } {
   if (direct) bits.push(`Lands on ${friendlyShort(direct.date)} (${direct.label}) outside a vacation exemption.`);
   if (collateral) bits.push(`Working ${friendlyShort(collateral.date)} splits an off block and drops ${friendlyShort(collateral.lost)} ${collateral.priority}.`);
   if (!bits.length && middle) {
-    bits.push("Middle of a 4-day break. Working it cuts the break into pieces shorter than 3 days, so the home block disappears.");
+    bits.push("Middle of a 4-day. Working it cuts it into pieces shorter than 3 days, so the home block disappears.");
   }
   if (!bits.length) {
     const edge = index === 0 ? "first" : index === 3 ? "last" : "edge";
     bits.push(
-      `${edge === "first" ? "First" : edge === "last" ? "Last" : "Edge"} day of a 4-day break. Working it shortens that break from 4 days to 3, which still counts as home when the first and last break days count. No live date hits a target or a planning holiday.`,
+      `${edge === "first" ? "First" : edge === "last" ? "Last" : "Edge"} day of a 4-day. Working it shortens it from 4 days to 3, which still counts as home when the first and last days count. No live date hits a target or a planning holiday.`,
     );
   }
   if (holiday && (holiday.severity >= 90 || direct?.weight === 100)) {

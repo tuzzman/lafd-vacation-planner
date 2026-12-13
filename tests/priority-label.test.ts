@@ -21,7 +21,7 @@ describe("priority labels", () => {
   it.skipIf(!chrome)("stays inline inside a checkbox sentence at phone width", async () => {
     const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
     const html = `<!doctype html><html><head><style>${css} body{margin:0;width:390px}</style></head><body>
-      <label class="check"><input type="checkbox" checked /><span>Prefer single shifts tied to a 4-day break<small>A ${priorityBadge("need")} date on the middle shift takes the whole segment instead of an isolated day.</small></span></label>
+      <label class="check"><input type="checkbox" checked /><span>Prefer single shifts tied to a 4-day<small>A ${priorityBadge("need")} date on the middle shift takes the whole segment instead of an isolated day.</small></span></label>
       <p class="priority-legend">${priorityBadge("need")} is must-have and is covered first. ${priorityBadge("want")} is nice-to-have and is covered if days remain.</p>
     </body></html>`;
     const browser = await puppeteer.launch({

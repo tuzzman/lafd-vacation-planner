@@ -42,6 +42,7 @@ export function exampleState(): AppState {
       betweenShiftTakesSegment: true,
       considerHolidays: true,
       commuterHomeModel: true,
+      workStretch: "none",
     },
     month: "2027-02",
   };
