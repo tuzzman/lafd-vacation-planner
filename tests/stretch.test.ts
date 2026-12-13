@@ -39,7 +39,7 @@ describe("work stretches", () => {
     const between = new Set(betweenShiftCodes("C"));
     const empty = new Set<string>();
     const lengths = allCodes("C").map((code) => {
-      const run = workRuns({ platoon: "C", code, vacationShifts: [], exempt: empty });
+      const run = workRuns({ platoon: "C", codes: [code], vacationShifts: [], exempt: empty });
       return { code, longest: run.longest, between: between.has(code), sample: datesForCode(code)[0] };
     });
     expect(lengths.every((row) => row.longest >= 1 && row.longest <= 3)).toBe(true);
@@ -49,7 +49,7 @@ describe("work stretches", () => {
       if (row.between) expect(isBetweenShift("C", row.sample)).toBe(true);
     }
     const over72 = lengths.filter((row) => countViolations(
-      workRuns({ platoon: "C", code: row.code, vacationShifts: [], exempt: empty }).runs,
+      workRuns({ platoon: "C", codes: [row.code], vacationShifts: [], exempt: empty }).runs,
       3,
     ) > 0);
     expect(over72).toEqual([]);
@@ -70,7 +70,7 @@ describe("work stretches", () => {
     const rows = allCodes("C").map((code) => {
       const run = workRuns({
         platoon: "C",
-        code,
+        codes: [code],
         vacationShifts: input.vacationShifts,
         exempt,
       });
@@ -88,17 +88,45 @@ describe("work stretches", () => {
 
     const at72 = rankCodes({ ...input, workStretch: "72" });
     const at48 = rankCodes({ ...input, workStretch: "48" });
-    expect(at72.map((item) => item.code)).toEqual(REFERENCE);
-    expect(at72.every((item) => item.reason.includes("Stays within your 72-hour limit."))).toBe(true);
-    expect(at48.map((item) => item.code)).toEqual([
-      "C9", "C15", "C18", "C16", "C6", "C11", "C10", "C12", "C17", "C3", "C4", "C5",
-      "C14", "C13", "C1", "C8", "C2", "C7",
+    expect(at72.map((item) => item.code).slice(0, 2)).not.toEqual(["C13", "C14"]);
+    expect(at72.map((item) => item.code)).toEqual([
+      "C13", "C2", "C7", "C9", "C15", "C18", "C16", "C11", "C10", "C17", "C4", "C5",
+      "C14", "C1", "C8", "C6", "C12", "C3",
     ]);
-    expect(at48.find((item) => item.code === "C14")?.reason).toContain(
-      "Creates 9 stretches of 3 shifts in a row (over your 48-hour limit).",
+    expect(at72.find((item) => item.code === "C14")?.reason).toContain(
+      "With C13 above it, this makes 5 shifts in a row (120 hours), over your 72-hour limit.",
+    );
+    expect(at72.find((item) => item.code === "C15")?.reason).toContain("Stays within your 72-hour limit.");
+    expect(workRuns({
+      platoon: "C",
+      codes: ["C14", "C15"],
+      vacationShifts: input.vacationShifts,
+      exempt,
+    }).longest).toBe(4);
+    expect(workRuns({
+      platoon: "C",
+      codes: ["C13", "C14"],
+      vacationShifts: input.vacationShifts,
+      exempt,
+    }).longest).toBe(5);
+
+    expect(at72.find((item) => item.code === "C6")?.reason).toContain(
+      "With C7 above it, this makes 4 shifts in a row (96 hours), over your 72-hour limit.",
+    );
+    const order48 = [
+      "C9", "C15", "C18", "C6", "C11", "C3",
+      "C16", "C10", "C12", "C17", "C4", "C5",
+      "C13", "C14", "C2", "C1", "C7", "C8",
+    ];
+    expect(at48.map((item) => item.code)).toEqual(order48);
+    const solo48 = ["C13", "C14", "C2", "C1", "C7", "C8"];
+    expect(order48.slice(-solo48.length)).toEqual(solo48);
+    expect(order48.slice(0, -solo48.length).some((code) => solo48.includes(code))).toBe(false);
+    expect(at48.find((item) => item.code === "C13")?.reason).toContain("over your 48-hour limit");
+    expect(at48.find((item) => item.code === "C16")?.reason).toContain(
+      "With C15 above it, this makes 3 shifts in a row (72 hours), over your 48-hour limit.",
     );
     expect(at48.find((item) => item.code === "C9")?.reason).toContain("Stays within your 48-hour limit.");
-    expect(new Set(at48.map((item) => item.code)).size).toBe(18);
   });
 });
 

@@ -26,10 +26,12 @@ export interface WorkRun {
  */
 export function workRuns(args: {
   platoon: Platoon;
-  code: string;
+  /** One code, or several codes worked in the same year. */
+  codes: readonly string[];
   vacationShifts: readonly string[];
   exempt: ReadonlySet<string>;
 }): WorkRun {
+  const hiredCodes = new Set(args.codes);
   const vacation = new Set(args.vacationShifts);
   const runs: number[] = [];
   let length = 0;
@@ -41,7 +43,8 @@ export function workRuns(args: {
   };
   for (let cursor = "2026-12-15"; cursor <= "2028-01-15"; cursor = addDays(cursor, 1)) {
     const regular = isWorkday(args.platoon, cursor) && !vacation.has(cursor);
-    const hired = ahCode(args.platoon, cursor) === args.code && !args.exempt.has(cursor);
+    const hiredCode = ahCode(args.platoon, cursor);
+    const hired = hiredCode !== null && hiredCodes.has(hiredCode) && !args.exempt.has(cursor);
     if (regular || hired) {
       length += 1;
       if (cursor >= "2027-01-01" && cursor <= "2027-12-31") touches2027 = true;
@@ -71,4 +74,79 @@ export function stretchNote(runs: number[], limit: 2 | 3): string {
     return `Creates ${count} ${stretch} of ${longest} ${shifts(longest)} in a row (over your ${hours}-hour limit).`;
   }
   return `Creates ${count} ${stretch} longer than ${limit} ${shifts(limit)} (longest is ${longest}, over your ${hours}-hour limit).`;
+}
+
+function limitHours(limit: 2 | 3): 48 | 72 {
+  return limit === 2 ? 48 : 72;
+}
+
+export interface StretchPlacement {
+  order: string[];
+  notes: Map<string, string>;
+}
+
+/**
+ * Three tiers, each in the original ranking order:
+ * codes that fit, then codes that run long only with a kept code above them,
+ * then codes that exceed the limit on their own. A single-code violation is
+ * never kept, so it cannot force another code down.
+ */
+export function placeStretchOrder(args: {
+  order: readonly string[];
+  platoon: Platoon;
+  vacationShifts: readonly string[];
+  exempt: ReadonlySet<string>;
+  limit: 2 | 3;
+}): StretchPlacement {
+  const hours = limitHours(args.limit);
+  const notes = new Map<string, string>();
+  const runsOf = (codes: readonly string[]) =>
+    workRuns({
+      platoon: args.platoon,
+      codes,
+      vacationShifts: args.vacationShifts,
+      exempt: args.exempt,
+    });
+
+  const solos: string[] = [];
+  const candidates: string[] = [];
+  for (const code of args.order) {
+    const alone = runsOf([code]);
+    if (alone.longest > args.limit) {
+      solos.push(code);
+      notes.set(code, stretchNote(alone.runs, args.limit));
+    } else {
+      candidates.push(code);
+    }
+  }
+
+  let pending = candidates;
+  const kept: string[] = [];
+  let pairs: string[] = [];
+  for (let pass = 0; pending.length > 0 && pass < args.order.length; pass += 1) {
+    const demoted: string[] = [];
+    let accepted = 0;
+    for (const code of pending) {
+      let worst: { partner: string; longest: number } | null = null;
+      for (const partner of kept) {
+        const longest = runsOf([code, partner]).longest;
+        if (longest > args.limit && (!worst || longest > worst.longest)) worst = { partner, longest };
+      }
+      if (worst) {
+        demoted.push(code);
+        notes.set(
+          code,
+          `With ${worst.partner} above it, this makes ${worst.longest} shifts in a row (${worst.longest * 24} hours), over your ${hours}-hour limit.`,
+        );
+      } else {
+        kept.push(code);
+        accepted += 1;
+        notes.set(code, `Stays within your ${hours}-hour limit.`);
+      }
+    }
+    pairs = demoted;
+    if (accepted === 0) break;
+    pending = demoted;
+  }
+  return { order: [...kept, ...pairs, ...solos], notes };
 }
