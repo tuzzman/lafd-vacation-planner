@@ -248,7 +248,7 @@ function profileView(state: AppState, planPicks: number): string {
       <label class="check"><input data-key="field:commuterHomeModel" data-field="commuterHomeModel" type="checkbox" ${rules.commuterHomeModel ? "checked" : ""} /><span>Commuter home model<small>Only breaks of 3 or more off days count as covered.</small></span></label>
       <fieldset class="field">
         <legend>Most shifts in a row I'm willing to work</legend>
-        <p class="help">This reorders Assign-Hire codes. Each code is checked against your regular shifts for 2027, and a day already covered by planned vacation is not counted as worked. A code that would run longer than the limit is listed after codes that stay within it. No limit keeps the current order.</p>
+        <p class="help">This reorders Assign-Hire codes. Each code is checked against your regular shifts for 2027, and a day already covered by planned vacation is not counted as worked. You are assigned two codes, so a code is also checked together with each code ranked above it. A code that would run longer than the limit is listed after codes that stay within it. No limit keeps the current order.</p>
         <div class="segmented stretch" role="radiogroup" aria-label="Most shifts in a row I'm willing to work">
           <button type="button" data-key="stretch:none" data-action="work-stretch" data-value="none" aria-pressed="${rules.workStretch === "none"}">No limit</button>
           <button type="button" data-key="stretch:72" data-action="work-stretch" data-value="72" aria-pressed="${rules.workStretch === "72"}">3 shifts / 72 hours</button>
@@ -506,7 +506,7 @@ function guideView(state: AppState, plan: PlanResult, ranking: RankedCode[]): st
     <section class="pane ${pane === "ah" ? "active" : ""}" id="pane-ah">
       <article class="card">
         <h2>${state.profile.platoon}-shift Assign-Hire order</h2>
-        <p class="help">${stretchLimitLine(state.rules.workStretch)} Most preferred to work is 1. Least preferred is 18. NSS Related asks you to rank all 18. You are assigned two. Between-shift codes come first because those days do not build a home block.</p>
+        <p class="help">${stretchLimitLine(state.rules.workStretch)} Most preferred to work is 1. Least preferred is 18. NSS Related asks you to rank all 18. You are assigned two. Neighboring codes in one work block can stack: on C shift the between-shift pairs C7+C8, C13+C14, and C1+C2 make 120 hours, and a between-shift code plus the near-edge 4-day code makes 96 hours. Between-shift codes come first because those days do not build a home block.</p>
         <div class="stack">
           ${ranking.map((item) => `
             <article class="code-row">

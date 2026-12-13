@@ -11,7 +11,7 @@ import { coveredDates, coveredWithout, type FlightOptions } from "./home";
 import { holidayOn, PLANNING_HOLIDAY_IDS, HOLIDAYS_2027 } from "./holidays";
 import { segment, segmentForBetween } from "./segments";
 import { priorityPlain } from "./priorityLabel";
-import { countViolations, stretchNote, stretchShiftLimit, workRuns, type WorkStretch } from "./stretch";
+import { placeStretchOrder, stretchShiftLimit, type WorkStretch } from "./stretch";
 import type { Target } from "./types";
 
 export interface RankedCode {
@@ -94,33 +94,26 @@ export function rankCodes(input: RankInput): RankedCode[] {
     };
   });
 
+  scored.sort((a, b) => a.score - b.score || a.code.localeCompare(b.code));
   const limit = stretchShiftLimit(input.workStretch);
-  const stretch = limit
-    ? new Map(
-        scored.map((item) => {
-          const run = workRuns({
-            platoon: input.platoon,
-            code: item.code,
-            vacationShifts: input.vacationShifts,
-            exempt,
-          });
-          return [item.code, { ...run, violations: countViolations(run.runs, limit), note: stretchNote(run.runs, limit) }] as const;
-        }),
-      )
-    : null;
-  scored.sort((a, b) => {
-    if (stretch) {
-      const left = stretch.get(a.code)!;
-      const right = stretch.get(b.code)!;
-      const over = (left.violations > 0 ? 1 : 0) - (right.violations > 0 ? 1 : 0);
-      if (over !== 0) return over;
-      if (left.violations > 0 && left.violations !== right.violations) return left.violations - right.violations;
-      if (left.violations > 0 && left.longest !== right.longest) return left.longest - right.longest;
-    }
-    return a.score - b.score || a.code.localeCompare(b.code);
-  });
-  if (stretch) {
-    for (const item of scored) item.reason = `${item.reason} ${stretch.get(item.code)!.note}`;
+  if (limit) {
+    const placed = placeStretchOrder({
+      order: scored.map((item) => item.code),
+      platoon: input.platoon,
+      vacationShifts: input.vacationShifts,
+      exempt,
+      limit,
+    });
+    const byCode = new Map(scored.map((item) => [item.code, item]));
+    const ordered = placed.order.map((code) => byCode.get(code)!);
+    for (const item of ordered) item.reason = `${item.reason} ${placed.notes.get(item.code) ?? ""}`.trim();
+    return ordered.map((item, index) => ({
+      code: item.code,
+      rank: index + 1,
+      score: item.score,
+      between: item.between,
+      reason: item.reason,
+    }));
   }
   return scored.map((item, index) => ({
     code: item.code,
